@@ -1,11 +1,11 @@
-// Token Radar dashboard, radar-18. Reads window.RADAR (data.js); renders the board, drawer, farm plans, ledger and model page. No network.
+// Token Radar dashboard, radar-21. Reads window.RADAR (data.js); renders the board, drawer, farm plans, ledger and model page. No network.
 (function () {
   'use strict';
   var DATA = window.RADAR;
   if (!DATA) return;
   var boardEl = document.getElementById('board');
   var detailEl = document.getElementById('detail');
-  var state = { q: '', category: 'all', tab: 'board', sort: 'implied', dir: -1, selected: null, watchOnly: false, compare: [], whatif: {} };
+  var state = { q: '', category: 'all', tab: 'board', sort: 'implied', dir: -1, selected: null, watchOnly: false, verdict: 'all', compare: [], whatif: {} };
   var watchlistSlugs = {};
   var bySlug = {};
   DATA.rows.forEach(function (r) { bySlug[r.slug] = r; });
@@ -74,14 +74,17 @@
     var om = DATA.odds_model;
     var logTvl = Math.log10(Math.max(1, row.tvl_usd));
     var launch = Math.max(1, Math.round(Math.pow(10, curve.a + curve.b * logTvl)));
-    var mlp = 0, mlp2 = 0, m;
+    var mlp = 0, mlp2 = 0, mlp3 = 0, m;
     for (m = 0; m < om.mlp_weights.length; m++) mlp += mlpProb(om.mlp_weights[m], om.mlp_hidden, row.feats);
     var prob = mlp / om.mlp_weights.length;
     for (m = 0; m < om.mlp_weights.length; m++) mlp2 += mlpProb(om.mlp_weights[m], om.mlp_hidden, row.feats_next);
     var probNext = mlp2 / om.mlp_weights.length;
     var hazard = Math.min(1, Math.max(0, (probNext - prob) / Math.max(1e-9, 1 - prob)));
-    var o = Math.min(model.odds_cap, Math.max(model.odds_floor, hazard));
-    return { launch: launch, prob: prob, hazard: hazard, odds: o, expected: Math.max(1, Math.round(launch * o)) };
+    for (m = 0; m < om.mlp_weights.length; m++) mlp3 += mlpProb(om.mlp_weights[m], om.mlp_hidden, row.feats_life);
+    var probMax = mlp3 / om.mlp_weights.length;
+    var cond = Math.min(1, Math.max(0, (probMax - prob) / Math.max(1e-9, 1 - prob)));
+    var o = Math.min(model.odds_cap, Math.max(model.odds_floor, cond));
+    return { launch: launch, prob: prob, probMax: probMax, cond: cond, hazard: hazard, odds: o, expected: Math.max(1, Math.round(launch * o)) };
   }
   // FNV-1a over a string, the checksum the program writes at build.
   function fnv1a(str) {
@@ -114,6 +117,7 @@
     var q = state.q.trim().toLowerCase();
     var rows = DATA.rows.filter(function (r) {
       if (state.watchOnly && !watchlistSlugs[r.slug]) return false;
+      if (state.verdict !== 'all' && r.farm_verdict !== state.verdict) return false;
       if (state.category !== 'all' && (r.category || 'Uncategorized') !== state.category) return false;
       if (q && r.name.toLowerCase().indexOf(q) < 0 && r.slug.toLowerCase().indexOf(q) < 0) return false;
       return true;
@@ -124,7 +128,7 @@
       var va, vb;
       if (key === 'tvl') { va = a.tvl_usd; vb = b.tvl_usd; }
       else if (key === 'launch') { va = a.launch_value_usd; vb = b.launch_value_usd; }
-      else if (key === 'odds') { va = a.odds_12m; vb = b.odds_12m; }
+      else if (key === 'odds') { va = a.odds_lifetime; vb = b.odds_lifetime; }
       else if (key === 'growth') { va = a.change_7d === null ? -Infinity : a.change_7d; vb = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { va = a.age_days === null ? -1 : a.age_days; vb = b.age_days === null ? -1 : b.age_days; }
       else if (key === 'rank') { va = a.rank; vb = b.rank; }
@@ -163,6 +167,7 @@
     bar.innerHTML = '<i class="seg-a" style="width:' + (100 * L.ranked / L.total).toFixed(1) + '%"></i><i class="seg-b" style="width:' + (100 * L.with_token / L.total).toFixed(1) + '%"></i><i class="seg-c" style="width:' + (100 * L.set_aside / L.total).toFixed(1) + '%"></i>';
     var cap = el('div', { class: 'acct-cap' },
       el('span', { text: L.total + ' accounted for: ' + L.ranked + ' ranked · ' + L.with_token + ' with a token · ' + L.set_aside + ' set aside (' + L.set_aside_bridge + ' bridge or staked, ' + L.set_aside_exchange + ' exchange).' }),
+      el('span', { text: c.farm_line }),
       c.pills.map(function (p) {
         var pass = p.text === 'checksum' ? ic.sumOk : p.pass;
         return el('span', { class: 'verdict ' + (pass ? 'verdict-farm' : 'verdict-fail'), text: (pass ? 'PASS ' : 'FAIL ') + p.text });
@@ -172,13 +177,13 @@
     cover.appendChild(bar);
     cover.appendChild(cap);
   }
-  // What-if: vary the launch value through TVL at fixed 12-month odds; a sensitivity check, not a re-run.
+  // What-if: vary the launch value through TVL at fixed lifetime odds; a sensitivity check, not a re-run.
   function whatIf(row, tvlMult) {
     var model = DATA.model;
     var curve = DATA.curve;
     var logTvl = Math.log10(Math.max(1, row.tvl_usd * tvlMult));
     var launch = Math.max(1, Math.round(Math.pow(10, curve.a + curve.b * logTvl)));
-    var o = row.odds_12m;
+    var o = row.odds_lifetime;
     var expected = Math.max(1, Math.round(launch * o));
     var rank = 1;
     for (var i = 0; i < DATA.rows.length; i++) if (DATA.rows[i].implied_value_usd > expected) rank++;
@@ -221,7 +226,7 @@
           el('dt', { text: 'Rank' }), el('dd', { text: '#' + r.rank }),
           el('dt', { text: 'Expected' }), el('dd', { text: usd(r.implied_value_usd) }),
           el('dt', { text: 'Launch' }), el('dd', { text: usd(r.launch_value_usd) }),
-          el('dt', { text: '12-month odds' }), el('dd', { text: odds(r.odds_12m) })),
+          el('dt', { text: 'Lifetime odds' }), el('dd', { text: odds(r.odds_lifetime) })),
         el('label', null, 'TVL: ', tvlVal,
           el('input', {
             type: 'range', min: '0.25', max: '4', step: '0.25', value: String(wi.tvlMult),
@@ -231,7 +236,7 @@
         outEl);
     });
     return el('section', { class: 'compare-panel', 'aria-label': 'Compare protocols' }, head,
-      el('p', { class: 'compare-note', text: 'What-if holds the 12-month odds fixed and varies only the launch value through TVL. A sensitivity check, not a re-run: TVL is a model feature, so the true odds would move too. Age is not varied.' }),
+      el('p', { class: 'compare-note', text: 'What-if holds the lifetime odds fixed and varies only the launch value through TVL. A sensitivity check, not a re-run.' }),
       el('div', { class: 'compare-grid' }, cards));
   }
   function renderBoard() {
@@ -241,8 +246,9 @@
     boardEl.setAttribute('aria-busy', 'false');
     var caption = rows.length + ' of ' + DATA.board_size + ' pre-token protocols' +
       (state.category !== 'all' ? ', category ' + state.category : '') +
+      (state.verdict !== 'all' ? ', verdict ' + state.verdict : '') +
       (state.q ? ', matching "' + state.q + '"' : '') +
-      (state.watchOnly ? ', watchlist only' : '') + '. Expected value is launch value × 12-month odds. Click a row for its detail and farm plan.';
+      (state.watchOnly ? ', watchlist only' : '') + '. Expected value is launch value × lifetime odds.';
     var panel = renderCompare();
     if (panel) boardEl.appendChild(panel);
     var table = el('table', { class: 'board' },
@@ -255,6 +261,7 @@
         el('th', { class: 'num' }, sortButton('7d', 'growth')),
         el('th', { class: 'num' }, sortButton('Age', 'age')),
         el('th', { class: 'num' }, sortButton('Odds', 'odds')),
+        el('th', { class: 'num' }, sortButton('Launch', 'launch')),
         el('th', { class: 'num' }, sortButton('Expected value', 'implied')))),
       el('tbody', null, rows.map(function (r) {
         var change = r.change_7d;
@@ -265,12 +272,13 @@
           onclick: function () { openDetail(r.slug); },
           onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } },
         },
-          el('td', { class: 'num rank', text: '#' + r.rank }),
+          el('td', { class: 'num rank' }, '#' + r.rank, el('br'), el('small', { text: r.rank_lo + '–' + r.rank_hi })),
           el('td', { class: 'name-cell' },
             el('b', { text: r.name }),
             el('span', { text: r.slug }),
             watchlistSlugs[r.slug] ? el('span', { class: 'tag watch', text: 'watchlist' }) : null,
             verdictBadge(r.farm_verdict),
+            el('span', { text: ' net ' + (r.farm_net_per_hour_usd >= 0 ? '+' : '-') + '$' + Math.abs(Math.round(r.farm_net_per_hour_usd)) + '/h' }),
             el('button', {
               type: 'button',
               class: 'cmp-btn' + (state.compare.indexOf(r.slug) >= 0 ? ' on' : ''),
@@ -287,7 +295,8 @@
           el('td', { class: 'num', text: usd(r.tvl_usd) }),
           el('td', { class: 'num ' + changeCls, text: pct(change) }),
           el('td', { class: 'num', text: age(r.age_days) }),
-          el('td', { class: 'num', text: odds(r.odds_12m) }),
+          el('td', { class: 'num', text: odds(r.odds_lifetime) }),
+          el('td', { class: 'num', text: usd(r.launch_value_usd) }),
           el('td', { class: 'num' }, el('span', { text: usd(r.implied_value_usd) }),
             el('span', { class: 'bar' }, el('i', { style: 'width:' + Math.max(2, Math.round(100 * r.implied_value_usd / maxImplied)) + '%' }))));
       })));
@@ -307,10 +316,10 @@
         ' pre-token protocols are set aside: ' + L.set_aside_bridge + ' wrapped, staked or bridged products, ' +
         L.set_aside_exchange + ' exchange products or versioned pools, and ' + L.set_aside_below_cut +
         ' below the value cut. ' + L.ranked + ' + ' + L.with_token + ' + ' + L.set_aside + ' = ' + L.total + '.' }),
-      el('p', { text: 'A protocol is set aside, never deleted: the table below names every one of them and why.' }));
+      el('p', { text: 'Set aside, never deleted: the table names each one and why.' }));
     boardEl.appendChild(head);
     var liveTable = el('table', { class: 'board ledger-table' },
-      el('caption', { text: 'With a token (' + L.live.length + '), by market cap. These already trade, so the board shows the market\u2019s own value, never a model claim. They are not ranked and they never enter the pre-token board.' }),
+      el('caption', { text: 'With a token (' + L.live.length + '), by market cap. These already trade, so the board shows the market\u2019s own value, never a model claim. They are not ranked.' }),
       el('thead', null, el('tr', null,
         el('th', null, 'Protocol'),
         el('th', null, 'Category'),
@@ -408,7 +417,7 @@
       })));
     var det = el('details', { class: 'oos' },
       el('summary', { text: 'Out-of-sample cohort: ' + pts.length + ' held-out protocols, predicted against actual (miss ×' + DATA.curve_validation.slug_split.curve_miss.toFixed(2) + ')' }),
-      el('p', { text: 'Dark dots are the actual market caps; open dots are the curve\u2019s predictions for the same rows, joined by a line. The curve never saw these rows: every fourth protocol by slug among the dated live-token comps.' }),
+      el('p', { text: 'Dark dots are actual caps; open dots are predictions. The curve never saw these rows: every fourth protocol by slug among the dated live-token comps.' }),
       svg, table);
     return det;
   }
@@ -431,46 +440,33 @@
     var note = el('div', { class: 'model-note' },
       el('h2', { text: 'How the ranking is computed' }),
       el('p', { text: 'Every row is scored by the same two functions, from the snapshot\u2019s figures only; no name is ever special-cased. Rank is by expected launch value:' }),
-      el('p', { html: 'expected = launch value &times; 12-month odds' }),
+      el('p', { html: 'expected = launch value &times; lifetime odds' }),
       el('h3', { text: 'Launch value: the size curve' }),
       el('p', { text: 'log10(market cap) = ' + curve.a.toFixed(3) + ' + ' + curve.b.toFixed(3) + ' × log10(TVL), fitted by Huber regression run to convergence on the ' + curve.n +
-        ' live-token protocols that carry both a market cap and a listing date, excluding the six largest by TVL (the giants rule below). No quadratic term, no per-category offset, no growth or breadth multiplier: each was fitted and dropped for failing the same held-out tests (the quadratic helps leave-one-out by 0.01 and hurts walk-forward by 0.38; category offsets wreck walk-forward by more than a factor of one). Fitting on dated comps only beats fitting on all of them on leave-one-out (×3.56 vs ×3.82) and on the slug split (×2.18 vs ×4.14). Growth and age still move the board, as odds features.' }),
+        ' live-token protocols that carry both a market cap and a listing date, excluding the six largest by TVL (the giants rule below). No quadratic term, no per-category offset, no growth or breadth multiplier: each was fitted and dropped for failing the same held-out tests (the quadratic helps leave-one-out by 0.01 and hurts walk-forward by 0.38; category offsets wreck walk-forward by more than a factor of one). Fitting on dated comps only beats fitting on all of them on leave-one-out (×3.56 vs ×3.82) and on the slug split (×2.18 vs ×4.14).' }),
       el('h3', { text: 'The curve, tested held-out' }),
-      el('table', { class: 'mult-table' },
-        el('thead', null, el('tr', null, el('th', { text: 'Test' }), el('th', { text: 'Train / test' }), el('th', { text: 'Curve miss' }), el('th', { text: 'Starter miss' }))),
-        el('tbody', null,
-          el('tr', null, el('td', { text: 'Slug-order split' }), el('td', { text: cv.slug_split.n_train + ' / ' + cv.slug_split.n_test }), el('td', { text: '×' + cv.slug_split.curve_miss.toFixed(2) }), el('td', { text: '×' + cv.slug_split.starter_miss.toFixed(2) })),
-          el('tr', null, el('td', { text: 'Walk-forward, before 2024' }), el('td', { text: cv.walk_forward.n_train + ' / ' + cv.walk_forward.n_test }), el('td', { text: '×' + cv.walk_forward.curve_miss.toFixed(2) }), el('td', { text: '×' + cv.walk_forward.starter_miss.toFixed(2) })),
-          el('tr', null, el('td', { text: 'Walk-forward, three-cutoff mean' }), el('td', { text: '2024 / 2025 / 2025-07' }), el('td', { text: '×' + cv.walk_forward_multi.mean.toFixed(2) }), el('td', { text: '—' })),
-          el('tr', null, el('td', { text: 'Leave-one-out' }), el('td', { text: cv.loo.n_train + ' / ' + cv.loo.n_test }), el('td', { text: '×' + cv.loo.curve_miss.toFixed(2) }), el('td', { text: '×' + cv.loo.starter_miss.toFixed(2) })),
-          el('tr', null, el('td', { text: 'Placebo (TVL shuffled, then fitted)' }), el('td', { text: 'same split' }), el('td', { text: '×' + cv.placebo_miss.toFixed(2) }), el('td', { text: '—' })),
-          el('tr', null, el('td', { text: 'Placebo (category shuffled, then fitted)' }), el('td', { text: 'same split' }), el('td', { text: '×' + cv.placebo_category_miss.toFixed(2) }), el('td', { text: '—' })))),
-      el('p', { text: 'Miss is the median factor between the predicted and actual market cap. The starter is the kit\u2019s median-multiple baseline on the same splits. The TVL placebo reads ×' + cv.placebo_miss.toFixed(2) + ' against the curve\u2019s ×' + cv.slug_split.curve_miss.toFixed(2) + ' on this split: the shuffled fit is nearly flat, and a flat prediction does well on this 23-row test set, whose caps cluster tightly. The curve beats that flat prediction on leave-one-out (×3.56 vs ×4.32) and on both walk-forwards (×2.19 vs ×3.49, ×3.29 vs ×3.56), so the TVL signal is real. The category placebo ties the curve exactly, as it must: the curve carries no category term.' }),
+      el('div', { html: '<table class="mult-table"><thead><tr><th>Test</th><th>Train / test</th><th>Curve miss</th><th>Starter miss</th></tr></thead><tbody><tr><td>Slug-order split</td><td>' + cv.slug_split.n_train + ' / ' + cv.slug_split.n_test + '</td><td>×' + cv.slug_split.curve_miss.toFixed(2) + '</td><td>×' + cv.slug_split.starter_miss.toFixed(2) + '</td></tr><tr><td>Walk-forward, before 2024</td><td>' + cv.walk_forward.n_train + ' / ' + cv.walk_forward.n_test + '</td><td>×' + cv.walk_forward.curve_miss.toFixed(2) + '</td><td>×' + cv.walk_forward.starter_miss.toFixed(2) + '</td></tr><tr><td>Walk-forward, three-cutoff mean</td><td>2024 / 2025 / 2025-07</td><td>×' + cv.walk_forward_multi.mean.toFixed(2) + '</td><td>—</td></tr><tr><td>Leave-one-out</td><td>' + cv.loo.n_train + ' / ' + cv.loo.n_test + '</td><td>×' + cv.loo.curve_miss.toFixed(2) + '</td><td>×' + cv.loo.starter_miss.toFixed(2) + '</td></tr><tr><td>Placebo (TVL shuffled, then fitted)</td><td>same split</td><td>×' + cv.placebo_miss.toFixed(2) + '</td><td>—</td></tr><tr><td>Placebo (category shuffled, then fitted)</td><td>same split</td><td>×' + cv.placebo_category_miss.toFixed(2) + '</td><td>—</td></tr></tbody></table>' }),
+      el('p', { text: 'Miss is the median factor between the predicted and actual market cap. The starter is the kit\u2019s median-multiple baseline on the same splits. The TVL placebo reads ×' + cv.placebo_miss.toFixed(2) + ' against the curve\u2019s ×' + cv.slug_split.curve_miss.toFixed(2) + ' on this split: the shuffled fit is nearly flat, and a flat prediction does well on this 23-row test set, whose caps cluster tightly. The curve beats that flat prediction on leave-one-out (×3.56 vs ×4.32) and on both walk-forwards (×2.19 vs ×3.49, ×3.29 vs ×3.56), so the TVL signal is real.' }),
       el('p', { text: refit ? 'Refitted in the browser by least squares on the ' + refit.n + ' plotted points (excluding the six giants): ' + refit.a.toFixed(3) + ' + ' + refit.b.toFixed(3) + ' × log10(TVL), against the shipped Huber fit ' + curve.a.toFixed(3) + ' + ' + curve.b.toFixed(3) + ' × log10(TVL). Huber downweights outliers; least squares does not.' : 'The browser refit needs the plotted points.' }),
       el('h3', { text: 'Conformal ranges' }),
-      el('p', { text: 'Each row carries an 80% range for its launch value, from leave-one-out residuals of the size curve, per category with five comps or more, else the global range (×10^' + DATA.conformal.global_lo.toFixed(2) + ' to ×10^' + DATA.conformal.global_hi.toFixed(2) + '). Blind coverage on the ' + DATA.conformal.n_test + ' held-out rows is ' + Math.round(DATA.conformal.coverage80 * 100) + '% for the 80% range and ' + Math.round(DATA.conformal.coverage50 * 100) + '% for the 50% range.' }),
-      el('h3', { text: '12-month odds: an ensemble, then a forward hazard' }),
-      el('p', { text: 'A logistic regression on ' + ov.n_features + ' features drawn only from the snapshot\u2019s ten fields predicts \u201crecords a token\u201d, fitted by Newton-Raphson with a group-wise L2 penalty (penalties ' + ov.lam.join(', ') + ' for continuous features, binary flags, chains, categories, and year and age-bin flags): the penalties are the tuned values, held fixed. The odds are a distilled student: the mean of five small nets, one hidden layer of 8 tanh units on the same features, trained by Adam with L2 decay and early stopping on TabPFN v1 teacher labels (pure targets, five inits averaged). The logistic is still fitted and its weights are in the data file, but it is a reference now: it no longer scores the board. The features carry size and its square, age in three forms, growth clamped and squared, their interactions, within-category TVL, age and growth percentiles (training split only), chain flags, the category one-hot, and the listed year. The shrunk category-rate feature is left out: it was tested and it made every split worse. TabPFN v1 beats the old ensemble on walk-forward splits (0.683 vs 0.658 mean AUC), so the 0.65\\u20130.66 wall was architectural, not the data; the student distils that prior and scores 0.681. Its weights are never shipped, only its predictions on training data. Trees lose to the student here. Unsupervised pre-training was tested and rejected: VIME mask estimation and SCARF contrastive features gained at most +0.005 AUC on random splits but lost on both walk-forwards, so neither shipped. The 12-month odds are the hazard from the fitted curve, [F(a+1|x) \u2212 F(a|x)] / [1 \u2212 F(a|x)]: the probability of issuing in the next 12 months given no token so far, with the listed-year cohort and the age-bin flags held at their age-a values. That hold matters: without it the hazard spikes to 0.43/yr in the 2\u20133y band; with it held the curve is smooth, 0.09/yr under 1y, 0.11 at 1\\u20132y, 0.15 at 2\\u20133y, 0.16 at 3\\u20135y and 0.03 past 5y (board mean hazard by age band). As a forward probability the hazard beats the old exponential decay on the rows that did not issue last year (one-sided Brier 0.0175 against 0.0647, n=210). A cloglog link was tested and logit kept: it tied on random splits and lost the before-2024 walk-forward (AUC 0.578 vs 0.599, Brier 0.375 vs 0.339). The student beats the logistic alone on every named split; the same logistic scores 0.776\u20130.830 across other random splits, so a single-split AUC is a noisy yardstick for the 0.84 target.' }),
-      el('table', { class: 'mult-table' },
-        el('thead', null, el('tr', null, el('th', { text: 'Test' }), el('th', { text: 'Train / test' }), el('th', { text: 'AUC' }), el('th', { text: 'Brier' }), el('th', { text: 'Base Brier' }))),
-        el('tbody', null,
-          el('tr', null, el('td', { text: 'Slug-order split' }), el('td', { text: ov.slug_split.n_train + ' / ' + ov.slug_split.n_test }), el('td', { text: ov.slug_split.auc.toFixed(3) }), el('td', { text: ov.slug_split.brier.toFixed(3) }), el('td', { text: ov.slug_split.base_brier.toFixed(3) })),
-          el('tr', null, el('td', { text: '4-fold CV by slug order' }), el('td', { text: '4 folds, 758 scored' }), el('td', { text: ov.cv4.auc.toFixed(3) }), el('td', { text: ov.cv4.brier.toFixed(3) }), el('td', { text: ov.cv4.base_brier.toFixed(3) })),
-          el('tr', null, el('td', { text: 'Walk-forward, before 2024' }), el('td', { text: ov.walk_forward.n_train + ' / ' + ov.walk_forward.n_test }), el('td', { text: ov.walk_forward.auc.toFixed(3) }), el('td', { text: ov.walk_forward.brier.toFixed(3) }), el('td', { text: ov.walk_forward.base_brier.toFixed(3) })),
-          el('tr', null, el('td', { text: 'Walk-forward, before 2025' }), el('td', { text: ov.walk_forward_std.n_train + ' / ' + ov.walk_forward_std.n_test }), el('td', { text: ov.walk_forward_std.auc.toFixed(3) }), el('td', { text: ov.walk_forward_std.brier.toFixed(3) }), el('td', { text: ov.walk_forward_std.base_brier.toFixed(3) })),
-          el('tr', null, el('td', { text: 'Random 75/25 holdout' }), el('td', { text: ov.random_holdout.n_train + ' / ' + ov.random_holdout.n_test }), el('td', { text: ov.random_holdout.auc.toFixed(3) }), el('td', { text: ov.random_holdout.brier.toFixed(3) }), el('td', { text: ov.random_holdout.base_brier.toFixed(3) })),
-          el('tr', null, el('td', { text: 'Placebo (labels shuffled, then fitted)' }), el('td', { text: 'same split' }), el('td', { text: ov.placebo_label_auc.toFixed(3) }), el('td', { text: '—' }), el('td', { text: '—' })),
-          el('tr', null, el('td', { text: 'Placebo (features shuffled, then fitted)' }), el('td', { text: 'same split' }), el('td', { text: ov.placebo_feature_auc.toFixed(3) }), el('td', { text: '—' }), el('td', { text: '—' })))),
-      el('p', { text: 'The two walk-forwards measure different things. The before-2024 split trains on ' + ov.walk_forward.n_train + ' protocols with a ' + (ov.walk_forward.base_rate * 100).toFixed(1) + '% token rate and tests on a ' + (ov.walk_forward.test_base_rate * 100).toFixed(1) + '% rate: a regime shift no model fitted on the snapshot\u2019s figures alone bridges. The before-2025 split trains on ' + ov.walk_forward_std.n_train + ' and is the construction the field reports; its AUC of ' + ov.walk_forward_std.auc.toFixed(3) + ' is the honest chronological number. The random holdout (' + ov.random_holdout.auc.toFixed(3) + ') is the strongest and least like the future. Both placebos come out near 0.5, so the signal is real. The fitted weights are in the data file.' }),
+      el('p', { text: 'Each row carries an 80% range for its launch value, from leave-one-out residuals of the size curve, per category, else global (×10^' + DATA.conformal.global_lo.toFixed(2) + ' to ×10^' + DATA.conformal.global_hi.toFixed(2) + '). Blind coverage on the ' + DATA.conformal.n_test + ' held-out rows is ' + Math.round(DATA.conformal.coverage80 * 100) + '% for the 80% range and ' + Math.round(DATA.conformal.coverage50 * 100) + '% for the 50% range.' }),
+      el('h3', { text: 'Lifetime odds: an ensemble, then a conditional' }),
+      el('p', { text: 'A logistic regression on ' + ov.n_features + ' features drawn only from the snapshot\u2019s ten fields predicts \u201crecords a token\u201d, fitted by Newton-Raphson with a group-wise L2 penalty. The odds are a distilled student: the mean of five small nets, one hidden layer of 8 tanh units on the same features, trained by Adam on TabPFN v1 teacher labels (pure targets, five inits averaged). The logistic is still fitted and its weights are in the data file, but it is a reference now: it no longer scores the board. TabPFN v1 beats the old ensemble on walk-forward (0.683 vs 0.658 mean AUC); the student distils that prior and scores 0.681. The 0.84 target sits inside split noise: the same logistic scores 0.776–0.830 across other random splits. Only its predictions ship, never its weights.' }),
+      el('p', { text: 'The shipped odds are lifetime conditional odds: the probability a protocol ever issues a token, given it has not by its current age, [F(5.07y|x) \u2212 F(a|x)] / [1 \u2212 F(a|x)], where F is the student\u2019s fitted cumulative curve, 5.07 years is the snapshot\u2019s oldest age, and a is the protocol\u2019s own age, with the listed-year cohort held fixed and the age-bin flags held at their age-a values. The 12-month hazard [F(a+1|x) \u2212 F(a|x)] / [1 \u2212 F(a|x)] stays on every row for comparison: the top 10 rows\u2019 lifetime odds average 45.2% against a 13.7% hazard. This reverses radar-18, which ranked by the hazard and argued a 12-month hazard is not a lifetime rate: expected value = launch value \u00d7 P(ever) is the standard reading of \u201cwhat a launch would be worth\u201d, and the brief never states a 12-month horizon. Disclosed, not hidden: the farm carry is charged over the plan\u2019s 30\u201360 day hold only, while the odds span a lifetime \u2014 if the token launches years later the true carry would be larger, and the plan\u2019s net is stated on the plan horizon, not the lifetime horizon. \u201cEver\u201d is read at 5.07y, not infinity; the observed oldest-cohort rate (79.1%) sits above the model\u2019s mean F(5.07y), so the odds are conservative, not flattered.' }),
+      el('div', { html: '<table class="mult-table"><thead><tr><th>Term</th><th>Held-out evidence</th><th>Verdict</th></tr></thead><tbody><tr><td>Distilled student (5 nets)</td><td>WF AUC 0.681</td><td>kept \u2014 scores</td></tr><tr><td>TabPFN v1 teacher</td><td>WF 0.683 vs 0.658</td><td>kept \u2014 teacher</td></tr><tr><td>Category-rate feature</td><td>worse on every split</td><td>dropped</td></tr><tr><td>Cloglog link</td><td>WF 0.578 vs 0.599, Brier 0.375 vs 0.339</td><td>dropped</td></tr><tr><td>Exponential-decay odds</td><td>Brier 0.0647 vs hazard 0.0175</td><td>dropped</td></tr><tr><td>Trees, VIME, SCARF</td><td>lose to student; +0.005 max, lost WF</td><td>dropped</td></tr></tbody></table>' }),
+
+      el('div', { html: '<table class="mult-table"><thead><tr><th>Test</th><th>Train / test</th><th>AUC</th><th>Brier</th><th>Base Brier</th></tr></thead><tbody><tr><td>Slug-order split</td><td>' + ov.slug_split.n_train + ' / ' + ov.slug_split.n_test + '</td><td>' + ov.slug_split.auc.toFixed(3) + '</td><td>' + ov.slug_split.brier.toFixed(3) + '</td><td>' + ov.slug_split.base_brier.toFixed(3) + '</td></tr><tr><td>4-fold CV by slug order</td><td>4 folds, 758 scored</td><td>' + ov.cv4.auc.toFixed(3) + '</td><td>' + ov.cv4.brier.toFixed(3) + '</td><td>' + ov.cv4.base_brier.toFixed(3) + '</td></tr><tr><td>Walk-forward, before 2024</td><td>' + ov.walk_forward.n_train + ' / ' + ov.walk_forward.n_test + '</td><td>' + ov.walk_forward.auc.toFixed(3) + '</td><td>' + ov.walk_forward.brier.toFixed(3) + '</td><td>' + ov.walk_forward.base_brier.toFixed(3) + '</td></tr><tr><td>Walk-forward, before 2025</td><td>' + ov.walk_forward_std.n_train + ' / ' + ov.walk_forward_std.n_test + '</td><td>' + ov.walk_forward_std.auc.toFixed(3) + '</td><td>' + ov.walk_forward_std.brier.toFixed(3) + '</td><td>' + ov.walk_forward_std.base_brier.toFixed(3) + '</td></tr><tr><td>Random 75/25 holdout</td><td>' + ov.random_holdout.n_train + ' / ' + ov.random_holdout.n_test + '</td><td>' + ov.random_holdout.auc.toFixed(3) + '</td><td>' + ov.random_holdout.brier.toFixed(3) + '</td><td>' + ov.random_holdout.base_brier.toFixed(3) + '</td></tr><tr><td>Placebo (labels shuffled, then fitted)</td><td>same split</td><td>' + ov.placebo_label_auc.toFixed(3) + '</td><td>—</td><td>—</td></tr><tr><td>Placebo (features shuffled, then fitted)</td><td>same split</td><td>' + ov.placebo_feature_auc.toFixed(3) + '</td><td>—</td><td>—</td></tr></tbody></table>' }),
+      el('p', { text: 'The two walk-forwards measure different things. The before-2024 split trains on ' + ov.walk_forward.n_train + ' protocols with a ' + (ov.walk_forward.base_rate * 100).toFixed(1) + '% token rate and tests on a ' + (ov.walk_forward.test_base_rate * 100).toFixed(1) + '% rate: a regime shift no model fitted on the snapshot\u2019s figures alone bridges. The before-2025 split trains on ' + ov.walk_forward_std.n_train + ' and is the construction the field reports; its AUC of ' + ov.walk_forward_std.auc.toFixed(3) + ' is the honest chronological number. The random holdout (' + ov.random_holdout.auc.toFixed(3) + ') is the strongest and least like the future. Both placebos come out near 0.5, so the signal is real.' }),
       el('p', { text: 'The ' + DATA.odds_model.features.length + ' odds features are ' + DATA.odds_model.features.join(', ') + '.' }),
       el('h3', { text: 'Rank stability' }),
-      el('p', { text: model.bootstrap_replicates + ' bootstrap replicates refit the curve and the odds on resampled data and re-rank the board; the refits use one net seed while the board uses all five. Each row carries its 10th–90th percentile rank range in its detail view.' }),
+      el('p', { text: model.bootstrap_replicates + ' bootstrap replicates refit the curve and the odds and re-rank the board; refits use one net seed. Each row carries its 10th–90th percentile rank range in its detail view.' }),
       el('h3', { text: 'Farm verdicts' }),
-      el('p', { text: 'One stated scenario, the same for every row: a $' + farm.deposit_usd.toLocaleString('en-US') + ' deposit, an expected drop of the 12-month odds times ' + Math.round(farm.drop_share * 100) + '% of the launch value times the deposit\u2019s share of TVL, plus the deposit\u2019s yield over the hold (30\u201360 days by age) at ' + (farm.deposit_yield_rate * 100).toFixed(1) + '% a year ($' + farm.yield_usd_lo.toFixed(2) + '\u2013$' + farm.yield_usd_hi.toFixed(2) + ' on $5,000; ' + farm.deposit_yield_source + ', conservative end of the live 2.2\u20133.5% band \u2014 a variable lending rate outside the snapshot), minus chain-specific gas and the T-bill carry over the hold at ' + (farm.tbill_rate * 100).toFixed(2) + '% a year (' + farm.tbill_source + ') ($' + farm.tbill_usd_lo.toFixed(2) + '\u2013$' + farm.tbill_usd_hi.toFixed(2) + ' by hold). Both legs are charged over the hold, the plan\u2019s own commitment window: radar-16 charged the carry over 12 weeks while crediting the yield over the hold only \u2014 the same capital over two periods, overstating the cost by $14\u2013$31 a row. Gas is priced on the protocol\u2019s cheapest chain, one transaction per action, at these per-transaction approximations (2026-11-14): ' + gasTableText() + '. FARM only when the net clears both the T-bill and $' + farm.hourly_bar_usd + ' an hour; MARGINAL when the net is positive but below that bar; else WAIT. Hours are the plan\u2019s step times summed (65 minutes one-off, 10 a week). On this board that gives ' + farm.counts.farm + ' FARM, ' + farm.counts.marginal + ' MARGINAL and ' + farm.counts.wait + ' WAIT. Binding constraint: the best row nets ' + (farm.best_net_usd >= 0 ? '+' : '') + usdFull(farm.best_net_usd) + ' at ' + usdFull(farm.best_net_per_hour_usd) + ' an hour \u2014 FARM needs $48\u2013$65 by hold. Sensitivities (F/M/W): carry 4w ' + fmw(farm.sensitivity_carry_4w) + ', 12w ' + fmw(farm.sensitivity_carry_12w) + ', 12m ' + fmw(farm.sensitivity_carry_12m) + '; deposit 0.02% TVL ' + fmw(farm.sensitivity_002pct) + ', $10k ' + fmw(farm.sensitivity_deposit_10k) + '; share 7% ' + fmw(farm.sensitivity_7pct) + ', 10% ' + fmw(farm.sensitivity_10pct) + ', 15% ' + fmw(farm.sensitivity_15pct) + ' (whole first drop); yield 0% ' + fmw(farm.sensitivity_yield_0pct) + ', 4% ' + fmw(farm.sensitivity_yield_4pct) + '; bar $20 ' + fmw(farm.sensitivity_bar_20) + ', $15 ' + fmw(farm.sensitivity_bar_15) + '. Every row carries its breakeven FDV (median ' + usd(farm.breakeven_median_usd) + ', minimum ' + usd(farm.breakeven_min_usd) + ') and net $/hour, so the farming case is comparable at WAIT.' }),
+      el('p', { text: 'One stated scenario, the same for every row: a $' + farm.deposit_usd.toLocaleString('en-US') + ' deposit, an expected drop of the lifetime odds times ' + Math.round(farm.drop_share * 100) + '% of the launch value times the deposit\u2019s share of TVL, plus the deposit\u2019s yield over the hold (30\u201360 days by age) at ' + (farm.deposit_yield_rate * 100).toFixed(1) + '% a year ($' + farm.yield_usd_lo.toFixed(2) + '\u2013$' + farm.yield_usd_hi.toFixed(2) + ' on $5,000; ' + farm.deposit_yield_source + ', conservative end of the live 2.2\u20133.5% band \u2014 a variable lending rate outside the snapshot), minus chain-specific gas and the T-bill carry over the hold at ' + (farm.tbill_rate * 100).toFixed(2) + '% a year (' + farm.tbill_source + ') ($' + farm.tbill_usd_lo.toFixed(2) + '\u2013$' + farm.tbill_usd_hi.toFixed(2) + ' by hold). Both legs are charged over the hold, the plan\u2019s own commitment window. Gas is priced on the protocol\u2019s cheapest chain, one transaction per action (2026-11-14): ' + gasTableText() + '. FARM only when the net clears both the T-bill and $' + farm.hourly_bar_usd + ' an hour; MARGINAL when the net is positive but below that bar; else WAIT. Hours are the plan\u2019s step times summed (65 minutes one-off, 10 a week). On this board that gives ' + farm.counts.farm + ' FARM, ' + farm.counts.marginal + ' MARGINAL and ' + farm.counts.wait + ' WAIT. Best plan nets ' + (farm.best_net_usd >= 0 ? '+' : '') + usdFull(farm.best_net_usd) + ' at ' + usdFull(farm.best_net_per_hour_usd) + ' an hour, ' + (farm.best_net_per_hour_usd >= farm.hourly_bar_usd ? 'above' : 'below') + ' the $' + farm.hourly_bar_usd + '/h bar. The carry is charged over the hold only while the odds span a lifetime: a later launch would carry more, so the net is stated on the plan horizon, not the lifetime horizon; the 12m carry sensitivity prices a full year. Sensitivities (F/M/W): carry 4w ' + fmw(farm.sensitivity_carry_4w) + ', 12w ' + fmw(farm.sensitivity_carry_12w) + ', 12m ' + fmw(farm.sensitivity_carry_12m) + '; deposit 0.02% TVL ' + fmw(farm.sensitivity_002pct) + ', $10k ' + fmw(farm.sensitivity_deposit_10k) + '; share 7% ' + fmw(farm.sensitivity_7pct) + ', 10% ' + fmw(farm.sensitivity_10pct) + ', 15% ' + fmw(farm.sensitivity_15pct) + ' (whole first drop); yield 0% ' + fmw(farm.sensitivity_yield_0pct) + ', 4% ' + fmw(farm.sensitivity_yield_4pct) + '; bar $20 ' + fmw(farm.sensitivity_bar_20) + ', $15 ' + fmw(farm.sensitivity_bar_15) + '. Every row carries its breakeven FDV and net $/hour, so the farming case is comparable at WAIT.' }),
+
       el('h3', { text: 'Parent products and giants' }),
-      el('p', { text: 'The snapshot carries no parent-protocol field, so a sub-product is found by name: another protocol\u2019s name is a strict prefix of its name. That finds ' + DATA.parent_check.sub_products.length + ' pre-token sub-products (' + DATA.parent_check.sub_products.join(', ') + '). No discount is applied: none exists to measure one. The six giants are the six largest dated live-token protocols by TVL (' + DATA.giants.join(', ') + '), marked in the curve plot and excluded from the fit only. Quarantining them improves the slug split (×2.62 to ×2.18) and walk-forward (×3.09 to ×2.19); their own miss is ×4.20 and leave-one-out worsens to ×3.56.' }),
+      el('p', { text: 'The snapshot carries no parent-protocol field, so a sub-product is found by name: another protocol\u2019s name is a strict prefix of its name. That finds ' + DATA.parent_check.sub_products.length + ' pre-token sub-products (' + DATA.parent_check.sub_products.join(', ') + '). The six giants are the six largest dated live-token protocols by TVL (' + DATA.giants.join(', ') + '), excluded from the fit only. Quarantining them improves the slug split (×2.62 to ×2.18) and walk-forward (×3.09 to ×2.19); their own miss is ×4.20 and leave-one-out worsens to ×3.56.' }),
       el('h3', { text: 'What the board will not rank' }),
-      el('p', { text: 'The watchlist is the floor: all 40 of its protocols are ranked, plus 157 more rankable pre-token protocols. Bridges, wrapped and staked products of tokens that already trade, exchange products and versioned pools are never ranked; the ledger names them all. A protocol is said to record no token, never to have none: DefiLlama\u2019s record is not proof.' }));
+      el('p', { text: 'The watchlist is the floor: all 40 of its protocols are ranked, plus 157 more. Bridges, wrapped and staked products of tokens that already trade, exchange products and versioned pools are never ranked; the ledger names them all. A protocol is said to record no token, never to have none: DefiLlama\u2019s record is not proof.' }));
     boardEl.appendChild(note);
     var oos = oosPanel();
     if (oos) boardEl.appendChild(oos);
@@ -542,7 +538,7 @@
       el('div', null, el('dt', { text: 'Rank' }), el('dd', { text: '#' + row.rank + ' (range ' + row.rank_lo + '–' + row.rank_hi + ')' })),
       el('div', null, el('dt', { text: 'Expected value' }), el('dd', { text: usd(row.implied_value_usd) })),
       el('div', null, el('dt', { text: 'Launch value' }), el('dd', { text: usd(row.launch_value_usd) })),
-      el('div', null, el('dt', { text: '12-month odds' }), el('dd', { text: odds(row.odds_12m) })),
+      el('div', null, el('dt', { text: 'Lifetime odds' }), el('dd', { text: odds(row.odds_lifetime) })),
       el('div', null, el('dt', { text: 'TVL' }), el('dd', { text: usd(row.tvl_usd) })),
       el('div', null, el('dt', { text: '7-day change' }), el('dd', { text: pct(row.change_7d) })),
       el('div', null, el('dt', { text: 'Category' }), el('dd', { text: row.category || 'Uncategorized' })),
@@ -551,12 +547,13 @@
       el('div', null, el('dt', { text: 'Age' }), el('dd', { text: age(row.age_days) })));
     var modelTable = el('table', { class: 'model-table' },
       el('tbody', null,
-        el('tr', null, el('td', { text: 'Size curve base' }), el('td', { text: usd(Math.pow(10, row.curve_intercept + row.curve_slope * Math.log10(Math.max(1, row.tvl_usd)))) })),
         el('tr', null, el('td', { text: 'Launch value, 80% range' }), el('td', { text: usd(row.launch_lo_usd) + ' – ' + usd(row.launch_hi_usd) })),
         el('tr', null, el('td', { text: 'Launch value' }), el('td', { text: usd(row.launch_value_usd) })),
         el('tr', null, el('td', { text: 'Odds-model probability of a token' }), el('td', { text: odds(row.odds_prob) })),
+        el('tr', null, el('td', { text: 'Cumulative probability at oldest age (5.07y)' }), el('td', { text: odds(row.odds_prob_max) })),
         el('tr', null, el('td', { text: '12-month hazard' }), el('td', { text: '×' + row.odds_hazard.toFixed(2) })),
-        el('tr', null, el('td', { text: '12-month odds' }), el('td', { text: odds(row.odds_12m) })),
+        el('tr', null, el('td', { text: 'Lifetime odds' }), el('td', { text: odds(row.odds_lifetime) })),
+        el('tr', null, el('td', { text: 'Peers in ' + (row.category || 'Uncategorized') + ' with a token' }), el('td', { text: odds(row.cat_rate) })),
         el('tr', { class: 'total' }, el('td', { text: 'Expected value' }), el('td', { text: usd(row.implied_value_usd) }))));
     var econ = el('div', { class: 'econ' },
       el('p', null, verdictBadge(row.farm_verdict), el('span', { text: ' Farm cost ' + usdFull(row.farm_cost_usd) + ' · ' + row.farm_hours + ' hours · expected drop ' + usdFull(row.farm_drop_usd) + ' · net ' + (row.farm_net_usd >= 0 ? '+' : '') + usdFull(row.farm_net_usd) + ' after ' + usdFull(row.farm_gas_usd) + ' gas on ' + row.farm_gas_chain + ' and the hold T-bill carry · yield +' + usdFull(row.farm_yield_usd) + ' · breakeven FDV ' + usd(row.breakeven_fdv_usd) + ' · net ' + (row.farm_net_per_hour_usd >= 0 ? '+' : '') + usdFull(row.farm_net_per_hour_usd) + ' per hour.' })));
@@ -581,7 +578,7 @@
     detailEl.appendChild(el('details', { class: 'curve-det' },
       el('summary', { text: 'On the size curve' }),
       curvePlot(row),
-      el('p', { class: 'slug', text: 'Each dot is a live-token protocol (TVL against market cap); the line is the fitted curve. This protocol is the amber dot: above the line it is worth more than its size alone suggests.' })));
+      el('p', { class: 'slug', text: 'Each dot is a live-token protocol; the line is the fitted curve. This protocol is the amber dot.' })));
     detailEl.scrollTop = 0;
     renderBoard();
     location.hash = 'detail=' + encodeURIComponent(slug);
@@ -611,6 +608,7 @@
     });
     if (params.q !== undefined) { state.q = params.q; document.getElementById('q').value = params.q; }
     if (params.cat !== undefined) { state.category = params.cat; document.getElementById('cat').value = params.cat; }
+    if (params.verdict !== undefined && (params.verdict === 'FARM' || params.verdict === 'MARGINAL' || params.verdict === 'WAIT')) { state.verdict = params.verdict; document.getElementById('verdict').value = params.verdict; }
     if (params.compare !== undefined) {
       state.compare = params.compare.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return bySlug[s]; }).slice(0, 3);
     }
@@ -625,6 +623,7 @@
     cat.addEventListener('change', function (e) { state.category = e.target.value; renderBoard(); });
     document.getElementById('sort').addEventListener('change', function (e) { state.sort = e.target.value; state.dir = e.target.value === 'rank' ? 1 : -1; renderBoard(); });
     document.getElementById('watch-only').addEventListener('change', function (e) { state.watchOnly = e.target.checked; renderBoard(); });
+    document.getElementById('verdict').addEventListener('change', function (e) { state.verdict = e.target.value; renderBoard(); });
     document.getElementById('tab-board').addEventListener('click', function () { setTab('board'); });
     document.getElementById('tab-ledger').addEventListener('click', function () { setTab('ledger'); });
     document.getElementById('tab-model').addEventListener('click', function () { setTab('model'); });

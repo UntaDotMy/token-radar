@@ -51,7 +51,7 @@ a { color: var(--accent); }
 .stats dt { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .stats dd { margin: var(--s1) 0 0; font-family: var(--font-num); font-size: 17px; font-weight: 650; }
 .stats dd span { display: block; font-family: var(--font-body); font-size: 11px; font-weight: 400; color: var(--muted); margin-top: var(--s1); }
-.acct { display: flex; height: 10px; border-radius: 999px; overflow: hidden; margin-top: var(--s3); background: var(--border); }
+.acct { display: flex; height: 10px; border-radius: 999px; overflow: hidden; margin-top: var(--s2); background: var(--border); }
 .acct i { display: block; height: 100%; }
 .seg-a { background: var(--accent); }
 .seg-b { background: var(--muted); }
@@ -65,8 +65,9 @@ a { color: var(--accent); }
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   padding: var(--s2) var(--s3); width: 150px;
 }
-.ctl input[type="search"] { width: 160px; }
-#cat { width: 200px; }
+.ctl input[type="search"] { width: 150px; }
+#cat { width: 180px; }
+#verdict { width: 110px; }
 .ctl.check { flex-direction: row; align-items: center; gap: var(--s2); padding-bottom: var(--s2); }
 .ctl.check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .tabs { display: flex; gap: var(--s1); margin-left: auto; }
@@ -77,8 +78,8 @@ a { color: var(--accent); }
 .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
 #board-wrap { outline: none; }
 table.board { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.board caption { text-align: left; padding: var(--s3) var(--s4); color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
-.board th, .board td { padding: var(--s2) var(--s3); text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.board caption { text-align: left; padding: var(--s2) var(--s4); color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
+.board th, .board td { padding: 4px var(--s3); text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .board thead th { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: var(--panel-2); white-space: nowrap; }
 .board thead th button { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
 .board tbody tr { cursor: pointer; }

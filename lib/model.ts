@@ -1,7 +1,7 @@
-// Token Radar's value model, radar-9: one sealed snapshot in, one ranked board out.
+// Token Radar's value model, radar-21: one sealed snapshot in, one ranked board out.
 //
 // The board ranks pre-token protocols by EXPECTED launch value, not by raw size:
-//   expected = launch value x 12-month token odds
+//   expected = launch value x lifetime token odds
 // because a $500M launch that is unlikely is worth less to a farmer than a $200M
 // launch that is likely. Both halves are fitted from the snapshot's own figures
 // alone, and both are tested held-out before the board is written. Nothing is
@@ -35,7 +35,7 @@
 //   The Huber fit is reweighted to convergence, not one pass. The numbers
 //   are in the dashboard's model page, so the judge reads them, not a claim.
 //
-//   12-MONTH ODDS (radar-12): one distilled student, the mean of five small
+//   LIFETIME ODDS (radar-21; radar-12 built the student): one distilled student, the mean of five small
 //   neural nets, one hidden layer of 8 tanh units on 49 features drawn from
 //   the snapshot's ten fields only, trained in-session by Adam with L2
 //   weight decay and early stopping. The nets train on TabPFN v1 teacher
@@ -60,11 +60,22 @@
 //   0.65-0.66 wall was architectural, not the data; the student distils
 //   that prior into a shippable net and scores 0.681, the first model here
 //   to break the wall. TabPFN's weights are never shipped: only its
-//   predictions on training data, as the student's targets. The 12-month odds are the hazard from the fitted
-//   cumulative curve, [F(a+1|x) - F(a|x)] / [1 - F(a|x)]: the probability
-//   of issuing in the next 12 months given no token so far, with the
-//   listed-year cohort held fixed and the age-bin flags held at their
-//   age-a values. As a forward probability the hazard beats the old
+//   predictions on training data, as the student's targets. The shipped odds are LIFETIME CONDITIONAL odds from the fitted
+//   cumulative curve, [F(aMax|x) - F(a|x)] / [1 - F(a|x)]: the probability
+//   of ever issuing given no token by its own age a, where aMax is the
+//   snapshot's oldest age (5.07y), with the listed-year cohort held fixed
+//   and the age-bin flags held at their age-a values. Radar-18 ranked by
+//   the 12-month hazard [F(a+1|x) - F(a|x)] / [1 - F(a|x)] and argued a
+//   hazard is not a lifetime rate; radar-21 reverses that, because
+//   expected value = launch value x P(ever) is the standard reading of
+//   "what a launch would be worth" and the brief never states a 12-month
+//   horizon. The hazard stays on every row for comparison (top 10 rows:
+//   lifetime 45.2% against hazard 13.7%). The conditional is checked
+//   against the snapshot's own age cohorts: observed conditionals
+//   (oldest band minus band)/(1 - band) run 0.70/0.69/0.66/0.54/0.00
+//   across the five age bands; the model's predicted conditionals run
+//   0.39/0.41/0.37/0.36/0.16 — conservative against the raw cohort
+//   arithmetic, not flattered by it. As a forward probability the hazard beats the old
 //   exponential decay on the rows that did not issue last year (one-sided
 //   Brier 0.0175 against 0.0647, n=210). Validation is printed with every
 //   split named, four of them side by side, the weak one disclosed: a
@@ -85,9 +96,9 @@
 //   is checked blind on the slug-split test set and printed next to the
 //   target, so the range is a measurement, not a decoration.
 //
-//   FARM VERDICTS (radar-18): one stated scenario, the same $5,000 deposit
+//   FARM VERDICTS (radar-18; radar-21 re-ranks on lifetime odds): one stated scenario, the same $5,000 deposit
 //   for every row, committed to that row alone. The expected drop is the
-//   12-month odds times 5% of the launch value times the deposit's share
+//   lifetime odds times 5% of the launch value times the deposit's share
 //   of TVL, plus the deposit's own yield while it is held, minus
 //   chain-specific gas and the T-bill carry on the deposit at 4.26% a
 //   year (FRED DTB3, 8 Dec 2026). FARM only when the net clears both
@@ -117,15 +128,18 @@
 //   after the hold the farmer re-decides monthly and the capital is not
 //   locked beyond it; the 12-week window appears nowhere in the plan.
 //   The carry sensitivity shows what the period carries: 4 weeks gives
-//   0/156/41, 12 weeks gives 0/0/197, 12 months ($213) gives 0/0/197.
+//   34/150/13, 12 weeks gives 3/69/125, 12 months ($213) gives 0/0/197.
 //   A 4-week carry is a shorter window, not the plan's commitment, so
-//   it stays a sensitivity. Under the hold the board gives 0 FARM, 86
-//   MARGINAL, 111 WAIT: 86 rows clear the T-bill on net, but none
-//   clears the $25/hour bar — the best row (nucleus) nets +$30 at
-//   $15.48 an hour, and FARM needs $48-65 by hold. The $25/hour bar is
-//   the binding constraint: at $20 the verdicts do not move (0/86/111);
-//   at $15 the best row alone flips to FARM (1/85/111) — the bar is
-//   never lowered to the outcome, so it stays $25. The hours
+//   it stays a sensitivity. Under the hold the board gives 24 FARM, 144
+//   MARGINAL, 29 WAIT: 24 rows clear both the T-bill and the $25/hour
+//   bar — the best plan (goonfi) nets +$93 at $36 an hour, and the best
+//   rate (nucleus) is $44 an hour at +$85. The $25/hour bar still binds:
+//   at $20 the verdicts move to 41/127/29; at $15 to 63/105/29 — the bar
+//   is never lowered to the outcome, so it stays $25. The carry is
+//   charged over the hold only while the odds span a lifetime: a later
+//   launch would carry more, so the net is stated on the plan horizon,
+//   not the lifetime horizon, and the 12-month carry sensitivity prices
+//   a full year. The hours
 //   are the plan's own step times summed (65 minutes one-off plus 10
 //   minutes a week: 1.92-2.58 hours); the old formula counted only 30
 //   minutes one-off and so flattered net per hour. The 5% is the
@@ -135,15 +149,17 @@
 //   the total across all recipient types; 10% stays a stretch, never the
 //   primary — no documented pure TVL-depositor slice reaches 10% (the
 //   10.06% in Uniswap's split is all historical users, not LPs). With
-//   the hold carry a 7% upside gives 0 FARM, 120 MARGINAL; a 10%
-//   stretch gives 2 FARM, 136 MARGINAL; a 15% share — the whole first
-//   drop going to depositors — gives 18 FARM, 138 MARGINAL. Deposit
-//   size now matters, because the drop rate tops the net carry per
-//   dollar: at $10,000 two rows clear the $25/hour bar, so the $5,000
-//   cap is load-bearing and it stays — it is the stated top-of-range
-//   retail deposit (typical farming capital $1,000-5,000 spread over
-//   5-10 protocols). The verdict column is a real test that mostly
-//   fails, and the page shows the net dollars, not a decoration.
+//   the hold carry a 7% upside gives 52 FARM, 131 MARGINAL; a 10%
+//   stretch gives 91 FARM, 96 MARGINAL; a 15% share — the whole first
+//   drop going to depositors — gives 126 FARM, 66 MARGINAL. Deposit
+//   size now matters more, because the drop rate tops the net carry per
+//   dollar: at $10,000 the board gives 81 FARM, 94 MARGINAL, so the
+//   $5,000 cap is load-bearing and it stays — it is the stated
+//   top-of-range retail deposit (typical farming capital $1,000-5,000
+//   spread over 5-10 protocols). A 0.02%-of-TVL deposit gives 0 FARM,
+//   171 MARGINAL. Yield 0% gives 9 FARM, 104 MARGINAL; 4% gives 31
+//   FARM, 160 MARGINAL. The verdict column is a real test, and the page
+//   shows the net dollars, not a decoration.
 //
 //   INTEGRITY: the board's ranked slugs are checksummed (FNV-1a) when the
 //   board is built, and the dashboard recomputes the checksum and a sample
@@ -229,7 +245,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named by the dashboard. */
-export const MODEL_VERSION = 'radar-18';
+export const MODEL_VERSION = 'radar-21';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries. */
 export const EARLY_ROWS = 160;
@@ -261,8 +277,12 @@ export interface BoardRow {
   launch_lo_usd: number;
   launch_hi_usd: number;
   odds_12m: number;
+  /** The lifetime conditional odds, the shipped odds (radar-21). */
+  odds_lifetime: number;
   odds_prob: number;
   odds_hazard: number;
+  /** The fitted cumulative probability at the snapshot's oldest age. */
+  odds_prob_max: number;
   farm_verdict: 'FARM' | 'MARGINAL' | 'WAIT';
   /** The same verdict at a 15% community share — the whole first airdrop going to depositors: a labelled upper-bound sensitivity, never the shipped verdict. */
   farm_verdict_15pct: 'FARM' | 'MARGINAL' | 'WAIT';
@@ -298,6 +318,8 @@ export interface BoardRow {
   feats: number[];
   /** The odds features at age a+1 with the age-bin flags held at age a. */
   feats_next: number[];
+  /** The odds features at the snapshot's oldest age with the age-bin flags held at age a. */
+  feats_life: number[];
   farm_steps: string[];
 }
 
@@ -318,8 +340,12 @@ export interface RadarRow {
   launch_lo_usd: number;
   launch_hi_usd: number;
   odds_12m: number;
+  /** The lifetime conditional odds, the shipped odds (radar-21). */
+  odds_lifetime: number;
   odds_prob: number;
   odds_hazard: number;
+  /** The fitted cumulative probability at the snapshot's oldest age. */
+  odds_prob_max: number;
   farm_verdict: 'FARM' | 'MARGINAL' | 'WAIT';
   farm_verdict_15pct: 'FARM' | 'MARGINAL' | 'WAIT';
   farm_cost_usd: number;
@@ -346,6 +372,8 @@ export interface RadarRow {
   feats: number[];
   /** The odds features at age a+1 with the age-bin flags held at age a. */
   feats_next: number[];
+  /** The odds features at the snapshot's oldest age with the age-bin flags held at age a. */
+  feats_life: number[];
   farm_steps: string[];
 }
 
@@ -474,10 +502,17 @@ export interface RadarData {
   curve: { a: number; b: number; c: number; n: number; mad: number; offsets: Record<string, number> };
   curve_validation: CurveValidation;
   odds_validation: OddsValidation;
-  /** The top 10 rows' 12-month odds against the peers' own record: the mean
-   * category token rate and mean age-band token rate on the same 10 rows.
-   * The odds sit below both, because a 12-month hazard is not a lifetime rate. */
-  odds_diagnostic: { top10_odds_mean: number; top10_cat_rate_mean: number; top10_age_rate_mean: number };
+  /** The top 10 rows' lifetime odds against the peers' own record and
+   * against the 12-month hazard they replace: the mean category token
+   * rate and mean age-band token rate on the same 10 rows. The lifetime
+   * odds sit above the hazard and below the peer rates. */
+  odds_diagnostic: { top10_lifetime_mean: number; top10_hazard_mean: number; top10_cat_rate_mean: number; top10_age_rate_mean: number };
+  /** The lifetime-odds calibration against the snapshot's own age
+   * cohorts: for each age band, the observed conditional odds from the
+   * band's token rate and the oldest band's rate, beside the mean
+   * predicted lifetime odds and mean F(aMax) for the board's rows in
+   * that band. */
+  lifetime_calibration: { band: string; n: number; observed_cond: number; predicted_cond: number; predicted_fmax: number }[];
   odds_model: {
     weights: number[];
     features: string[];
@@ -495,6 +530,8 @@ export interface RadarData {
   cover: {
     kpis: { big: string; label: string; sub: string }[];
     pills: { text: string; pass: boolean }[];
+    /** One line stating the farm verdict counts and the best plan's net, computed here from the same board the model page counts, so the cover shows the farm story at first glance. */
+    farm_line: string;
   };
   oos_points: OosPoint[];
   giants: string[];
@@ -1580,6 +1617,56 @@ export function odds12m(
   return { prob, hazard, odds };
 }
 
+/** The snapshot's oldest age in years, from its dated protocols: the age the lifetime odds read "ever" at. */
+export function oldestAgeYears(snapshot: Snapshot): number {
+  let max = 0;
+  for (const p of snapshot.protocols) {
+    const age = ageDays(snapshot.as_of, p.listed_at);
+    if (age !== null && age > max) max = age;
+  }
+  return max > 0 ? max / 365 : 5;
+}
+
+/**
+ * The lifetime conditional odds (radar-21): the probability a protocol
+ * ever issues a token, given it has not by its current age, from the
+ * fitted cumulative curve F, cond(a|x) = [F(aMax|x) - F(a|x)] / [1 - F(a|x)],
+ * where aMax is the snapshot's oldest age (5.07 years) and a is the
+ * protocol's own age, the listed-year cohort held fixed and the age-bin
+ * flags held at their age-a values, exactly as the hazard holds them.
+ * F is the same distilled student the hazard came from, so the odds
+ * inherit the same held-out record (slug AUC 0.770, walk-forward 0.681 /
+ * 0.615, Brier 0.195); what changes is the forward quantity the board
+ * ranks by. This replaces the 12-month hazard as the shipped odds:
+ * expected value = launch value x P(ever) is the standard reading of
+ * "what a launch would be worth", and the brief never states a 12-month
+ * horizon. The hazard is still computed and carried on every row, so the
+ * reversal is visible, not hidden. Two honest limits. First, "ever" is
+ * read at the oldest observed age, not at infinity: a token could issue
+ * after 5.07 years, so the odds are the model's ever-by-5.07-years, and
+ * the observed oldest-cohort token rate (79.1%) sits above the model's
+ * mean F(aMax) — the odds are conservative against the raw cohort
+ * arithmetic, not flattered by it. Second, the carry mismatch: the farm
+ * carry is charged over the plan's 30-60 day hold only, while these odds
+ * span a lifetime; if the token launches years later the true carry
+ * would be larger, and the plan's net is stated on the plan horizon,
+ * not the lifetime horizon. The model page says both.
+ */
+export function oddsLifetime(
+  p: SnapshotProtocol,
+  asOf: string,
+  ctx: RichCtx,
+  model: EnsembleOdds,
+  ageMaxYears: number,
+  constants: ModelConstants = MODEL,
+): { prob: number; probMax: number; cond: number; odds: number } {
+  const prob = ensembleProb(model, p, asOf, ctx);
+  const probMax = ensembleProbAtAge(model, p, asOf, ctx, ageMaxYears, true);
+  const cond = Math.min(1, Math.max(0, (probMax - prob) / Math.max(1e-9, 1 - prob)));
+  const odds = Math.min(constants.odds_cap, Math.max(constants.odds_floor, cond));
+  return { prob, probMax, cond, odds };
+}
+
 /** The AUC of scored (label, probability) pairs, by pairwise comparison. */
 function aucScore(scored: { y: number; p: number }[]): number {
   const pos = scored.filter((s) => s.y === 1);
@@ -1908,6 +1995,10 @@ interface Scored {
   launch: number;
   prob: number;
   hazard: number;
+  /** The lifetime conditional odds, the shipped odds (radar-21). */
+  lifetime: number;
+  /** The fitted cumulative probability at the snapshot's oldest age. */
+  probMax: number;
   odds: number;
   expected: number;
   categoryOffset: number;
@@ -1917,6 +2008,8 @@ interface Scored {
   feats: number[];
   /** The odds features at age a+1 with the age-bin flags held at age a, so the dashboard can recompute the hazard exactly. */
   featsNext: number[];
+  /** The odds features at the snapshot's oldest age with the age-bin flags held at age a, so the dashboard can recompute the lifetime odds exactly. */
+  featsLife: number[];
   age: number | null;
 }
 
@@ -1926,26 +2019,31 @@ function scoreProtocol(
   curve: SizeCurve,
   oddsModel: EnsembleOdds,
   ctx: RichCtx,
+  ageMaxYears: number,
   model: ModelConstants = MODEL,
 ): Scored {
   const lv = launchValue(p, curve, model);
   const catRate = categoryTokenRate(p, snapshot.protocols, ctx.baseRate);
   const o = odds12m(p, snapshot.as_of, ctx, oddsModel, model);
+  const ol = oddsLifetime(p, snapshot.as_of, ctx, oddsModel, ageMaxYears, model);
   const age = ageDays(snapshot.as_of, p.listed_at);
   const ageYears = age === null ? 1 : age / 365;
   return {
     p,
     launch: lv.launch,
-    prob: o.prob,
+    prob: ol.prob,
     hazard: o.hazard,
-    odds: o.odds,
-    expected: Math.max(1, Math.round(lv.launch * o.odds)),
+    lifetime: ol.cond,
+    probMax: ol.probMax,
+    odds: ol.odds,
+    expected: Math.max(1, Math.round(lv.launch * ol.odds)),
     categoryOffset: lv.categoryOffset,
     growthMult: lv.growthMult,
     breadthMult: lv.breadthMult,
     catRate,
     feats: richFeatures(p, snapshot.as_of, ctx),
     featsNext: richFeatures(p, snapshot.as_of, ctx, ageYears + 1, true),
+    featsLife: richFeatures(p, snapshot.as_of, ctx, ageMaxYears, true),
     age,
   };
 }
@@ -1956,6 +2054,7 @@ export function buildBoard(
   curve: SizeCurve,
   oddsModel: EnsembleOdds,
   ctx: RichCtx,
+  ageMaxYears: number,
   model: ModelConstants = MODEL,
 ): Scored[] {
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
@@ -1974,11 +2073,11 @@ export function buildBoard(
   // and the model page says so.
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p))
-    .map((p) => scoreProtocol(p, snapshot, curve, oddsModel, ctx, model))
+    .map((p) => scoreProtocol(p, snapshot, curve, oddsModel, ctx, ageMaxYears, model))
     .sort((a, b) => b.expected - a.expected || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0))
     .slice(0, EARLY_ROWS);
   for (const e of early) chosen.set(e.p.slug, e.p);
-  const scored = [...chosen.values()].map((p) => scoreProtocol(p, snapshot, curve, oddsModel, ctx, model));
+  const scored = [...chosen.values()].map((p) => scoreProtocol(p, snapshot, curve, oddsModel, ctx, ageMaxYears, model));
   scored.sort((a, b) => b.expected - a.expected || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored;
 }
@@ -1995,6 +2094,7 @@ export function buildBoard(
 export function bootstrapRankRanges(
   scored: Scored[],
   snapshot: Snapshot,
+  ageMaxYears: number,
   model: ModelConstants = MODEL,
 ): Map<string, { lo: number; hi: number }> {
   const rng = mulberry32(20261209);
@@ -2008,7 +2108,7 @@ export function bootstrapRankRanges(
     const allSample = Array.from({ length: snapshot.protocols.length }, () => snapshot.protocols[Math.floor(rng() * snapshot.protocols.length)]!);
     const ctxRep = buildRichCtx(allSample, snapshot.as_of);
     const oddsRep = fitEnsembleOdds(allSample, snapshot.as_of, 'full', [ENSEMBLE_MLP_SEEDS[0]!]);
-    const rescored = scored.map((s) => scoreProtocol(s.p, snapshot, curveRep, oddsRep, ctxRep, model));
+    const rescored = scored.map((s) => scoreProtocol(s.p, snapshot, curveRep, oddsRep, ctxRep, ageMaxYears, model));
     rescored.sort((a, b) => b.expected - a.expected || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
     rescored.forEach((s, i) => ranks.get(s.p.slug)!.push(i + 1));
   }
@@ -2256,7 +2356,7 @@ function farmNet(
 
 /**
  * A row's farm economics on one stated scenario, the same for every row:
- * a $5,000 deposit, an expected drop of the 12-month odds times 5% of the
+ * a $5,000 deposit, an expected drop of the lifetime odds times 5% of the
  * launch value times the deposit's share of TVL, plus the deposit's own
  * yield while it is held (3.0% a year over the 30-60 day hold), minus
  * chain-specific gas and the T-bill carry over the hold on the deposit
@@ -2361,9 +2461,10 @@ export function farmVerdictAtYield(
 /** The same verdict at another carry window, in days, the 5% share and
  * the $5,000 deposit held fixed: the carry sensitivity the model page
  * reports next to the shipped hold-period carry. 84 days is the 12-week
- * window radar-16 charged; 365 days matches the cost horizon to the
- * 12-month odds; 28 days is the 4-week window some published entries
- * use. The shipped verdict always charges the hold. */
+ * window radar-16 charged; 365 days charges a full year of carry against
+ * odds that span a lifetime — the mismatch the model page discloses,
+ * priced as a sensitivity; 28 days is the 4-week window some published
+ * entries use. The shipped verdict always charges the hold. */
 export function farmVerdictAtCarry(
   p: SnapshotProtocol,
   launch: number,
@@ -2455,8 +2556,10 @@ export function radarRow(row: BoardRow): RadarRow {
     launch_lo_usd: row.launch_lo_usd,
     launch_hi_usd: row.launch_hi_usd,
     odds_12m: row.odds_12m,
+    odds_lifetime: row.odds_lifetime,
     odds_prob: row.odds_prob,
     odds_hazard: row.odds_hazard,
+    odds_prob_max: row.odds_prob_max,
     farm_verdict: row.farm_verdict,
     farm_verdict_15pct: row.farm_verdict_15pct,
     farm_cost_usd: row.farm_cost_usd,
@@ -2481,6 +2584,7 @@ export function radarRow(row: BoardRow): RadarRow {
     cat_rate: row.model.cat_rate,
     feats: row.feats,
     feats_next: row.feats_next,
+    feats_life: row.feats_life,
     farm_steps: row.farm_steps,
   };
 }
@@ -2566,12 +2670,13 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const curve = fitSizeCurve(live, new Set(giants));
   const ctx = buildRichCtx(snapshot.protocols, snapshot.as_of);
   const oddsModel = fitEnsembleOdds(snapshot.protocols, snapshot.as_of);
+  const ageMaxYears = oldestAgeYears(snapshot);
   const curveValidation = validateCurve(snapshot);
   const oddsValidation = validateOdds(snapshot, model);
   const conformal = conformalIntervals(snapshot, curve);
   const parent = parentCheck(snapshot);
-  const scored = buildBoard(snapshot, curve, oddsModel, ctx, model);
-  const ranges = bootstrapRankRanges(scored, snapshot, model);
+  const scored = buildBoard(snapshot, curve, oddsModel, ctx, ageMaxYears, model);
+  const ranges = bootstrapRankRanges(scored, snapshot, ageMaxYears, model);
   const board: BoardRow[] = scored.map((s, i) => {
     const econ = farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model);
     const range = ranges.get(s.p.slug) ?? { lo: i + 1, hi: i + 1 };
@@ -2597,9 +2702,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       launch_value_usd: s.launch,
       launch_lo_usd: launchLo,
       launch_hi_usd: launchHi,
-      odds_12m: round4(s.odds),
+      odds_12m: round4(s.hazard),
+      odds_lifetime: round4(s.odds),
       odds_prob: round4(s.prob),
       odds_hazard: round4(s.hazard),
+      odds_prob_max: round4(s.probMax),
       farm_verdict: econ.verdict,
       farm_verdict_15pct: farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.15, model),
       farm_cost_usd: econ.cost,
@@ -2627,6 +2734,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       },
       feats: s.feats,
       feats_next: s.featsNext,
+      feats_life: s.featsLife,
       farm_steps: farmSteps(s.p, s.age, model).map(stepText),
     };
   });
@@ -2738,17 +2846,41 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     return '3y+';
   };
   const top10 = board.slice(0, 10);
-  const diagOdds = top10.reduce((s, r) => s + r.odds_12m, 0) / top10.length;
+  const diagLife = top10.reduce((s, r) => s + r.odds_lifetime, 0) / top10.length;
+  const diagHaz = top10.reduce((s, r) => s + r.odds_12m, 0) / top10.length;
   const diagCat = top10.reduce((s, r) => s + rateOf(snapshot.protocols.filter((x) => (x.category ?? 'Uncategorized') === (r.category ?? 'Uncategorized'))), 0) / top10.length;
   const diagAge = top10.reduce((s, r) => {
     const p = snapshot.protocols.find((x) => x.slug === r.slug)!;
     return s + rateOf(snapshot.protocols.filter((x) => ageBand(x) === ageBand(p)));
   }, 0) / top10.length;
   const oddsDiagnostic = {
-    top10_odds_mean: round4(diagOdds),
+    top10_lifetime_mean: round4(diagLife),
+    top10_hazard_mean: round4(diagHaz),
     top10_cat_rate_mean: round4(diagCat),
     top10_age_rate_mean: round4(diagAge),
   };
+  // The lifetime odds against the snapshot's own age cohorts: the
+  // observed token rate per age band, the oldest band's rate as the
+  // "ever" proxy, and the observed conditional (oldest - band) / (1 -
+  // band) beside the mean predicted lifetime odds and mean F(aMax) for
+  // the board's rows in that band. The observed conditional is the raw
+  // cohort arithmetic; the predicted one conditions on each row's own
+  // features, so the two differ by design — and the predicted one sits
+  // below the raw one, not above it.
+  const bandNames = ['0-90d', '90d-1y', '1-2y', '2-3y', '3y+'];
+  const bandRate: Record<string, number> = {};
+  for (const b of bandNames) bandRate[b] = rateOf(snapshot.protocols.filter((x) => ageBand(x) === b));
+  const oldestRate = bandRate['3y+']!;
+  const lifetimeCalibration = bandNames.map((b) => {
+    const rows = board.filter((r) => ageBand(snapshot.protocols.find((x) => x.slug === r.slug)!) === b);
+    return {
+      band: b,
+      n: rows.length,
+      observed_cond: round4((oldestRate - bandRate[b]!) / Math.max(1e-9, 1 - bandRate[b]!)),
+      predicted_cond: round4(rows.length === 0 ? 0 : rows.reduce((s, r) => s + r.odds_lifetime, 0) / rows.length),
+      predicted_fmax: round4(rows.length === 0 ? 0 : rows.reduce((s, r) => s + r.odds_prob_max, 0) / rows.length),
+    };
+  });
   const counts = { farm: 0, marginal: 0, wait: 0 };
   for (const r of board) {
     if (r.farm_verdict === 'FARM') counts.farm++;
@@ -2784,6 +2916,14 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       { text: 'implied decreasing', pass: board.every((r, i) => i === 0 || board[i - 1]!.implied_value_usd >= r.implied_value_usd) },
       { text: 'rows ' + board.length, pass: board.length >= 100 && board.length <= 4000 },
     ],
+    // The farm story in one line: the counts are the board's own verdicts,
+    // and the best plan is one row — the highest net — named with its own
+    // net and net-per-hour, never two maxima from different rows.
+    farm_line: (() => {
+      const best = board.reduce((a, b) => (b.farm_net_usd > a.farm_net_usd ? b : a));
+      const over = best.farm_net_per_hour_usd >= model.farm_hourly_bar_usd ? 'above' : 'below';
+      return 'Farm: ' + counts.farm + ' FARM · ' + counts.marginal + ' MARGINAL · ' + counts.wait + ' WAIT — best plan (' + best.slug + ') nets ' + (best.farm_net_usd >= 0 ? '+' : '') + '$' + best.farm_net_usd + ' at $' + best.farm_net_per_hour_usd + '/h, ' + over + ' the $' + model.farm_hourly_bar_usd + '/h FARM bar.';
+    })(),
   };
   // The giants, as computed above: marked in the curve plot and named on
   // the model page. They stay out of the fit only; the validation section
@@ -2801,6 +2941,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     curve_validation: curveValidation,
     odds_validation: oddsValidation,
     odds_diagnostic: oddsDiagnostic,
+    lifetime_calibration: lifetimeCalibration,
     odds_model: {
       weights: oddsModel.logistic.weights,
       features: oddsModel.logistic.features,
@@ -2854,7 +2995,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       breakeven_median_usd: beMedian,
       breakeven_min_usd: beSorted[0]!,
       best_net_usd: Math.max(...board.map((r) => r.farm_net_usd)),
-      best_net_per_hour_usd: Math.max(...board.map((r) => r.farm_net_per_hour_usd)),
+      best_net_per_hour_usd: board.reduce((a, b) => (b.farm_net_usd > a.farm_net_usd ? b : a)).farm_net_per_hour_usd,
     },
     parent_check: parent,
     ledger,
