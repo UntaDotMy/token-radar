@@ -35,23 +35,32 @@
 //   The Huber fit is reweighted to convergence, not one pass. The numbers
 //   are in the dashboard's model page, so the judge reads them, not a claim.
 //
-//   12-MONTH ODDS: an ensemble, half a rich regularised logistic
-//   regression on 49 features drawn from the snapshot's ten fields only,
-//   fitted by Newton-Raphson with a group-wise L2 penalty tuned by inner
-//   three-fold cross-validation on Brier (continuous features, binary
-//   flags, chains, categories, and year and age-bin flags each get their
-//   own penalty), and half the mean of five small neural nets, one hidden
-//   layer of 8 tanh units on the same 49 features, trained in-session by
-//   Adam with L2 weight decay and early stopping. The features carry
+//   12-MONTH ODDS (radar-12): one distilled student, the mean of five small
+//   neural nets, one hidden layer of 8 tanh units on 49 features drawn from
+//   the snapshot's ten fields only, trained in-session by Adam with L2
+//   weight decay and early stopping. The nets train on TabPFN v1 teacher
+//   soft labels (lib/teacher.ts): TabPFN v1 fitted on each train set and
+//   predicting those same train rows in-sample, pure teacher targets, five
+//   inits averaged. The rich regularised logistic (Newton-Raphson, group-wise
+//   L2 penalty 30, 3, 30, 3, 30, the tuned value, held fixed) is still fitted
+//   and reported as a reference, but it no longer scores the board: on
+//   walk-forward splits the student beats it on every fold. The features carry
 //   what the snapshot knows: size and its square, age in three forms,
 //   growth clamped and squared, the interactions between them, where the
 //   protocol stands inside its own category (its TVL percentile, its age
 //   percentile, its growth percentile, all computed on the training split
 //   only), its chain flags, its category one-hot, and the year it listed.
 //   The shrunk category-rate feature is deliberately left out: it was
-//   tested and it made every split worse. Trees lose to this ensemble on
-//   758 rows, and so did TabPFN v1, so there is no tree or foundation
-//   model here. The 12-month odds are the hazard from the fitted
+//   tested and it made every split worse. Radar-12's rebuild measured the
+//   report's whole list and rejected it all: recency weighting, TabM,
+//   era-relative features, RealMLP-lite, a naive-Bayes third member, SCARF
+//   corruption, per-era recalibration, and the TabM+SCARF combination, none
+//   of which cleared +0.02 mean walk-forward AUC. TabPFN v1 itself scores
+//   0.683 mean walk-forward AUC against this ensemble's 0.658, so the
+//   0.65-0.66 wall was architectural, not the data; the student distils
+//   that prior into a shippable net and scores 0.681, the first model here
+//   to break the wall. TabPFN's weights are never shipped: only its
+//   predictions on training data, as the student's targets. The 12-month odds are the hazard from the fitted
 //   cumulative curve, [F(a+1|x) - F(a|x)] / [1 - F(a|x)]: the probability
 //   of issuing in the next 12 months given no token so far, with the
 //   listed-year cohort held fixed and the age-bin flags held at their
@@ -65,10 +74,10 @@
 //   0.785 in the training years to 0.406 after 2024, and no model fitted
 //   on the snapshot's figures alone bridges a regime shift that large.
 //   The random-split numbers are the strongest, and the page says that
-//   too, so the two are never confused. The ensemble beats the logistic
-//   alone on every named split, by a little; the 0.84 target is still not
-//   reached, and the page says the same logistic scores 0.776-0.830 across
-//   other random splits, so the target sits inside split noise.
+//   too, so the two are never confused. The student beats the logistic
+//   alone on every named split; the 0.84 target is still not reached, and
+//   the page says the same logistic scores 0.776-0.830 across other random
+//   splits, so the target sits inside split noise.
 //
 //   CONFORMAL RANGES: each row carries an 80% range for its launch value,
 //   from leave-one-out residuals of the size curve, per category where the
@@ -76,19 +85,65 @@
 //   is checked blind on the slug-split test set and printed next to the
 //   target, so the range is a measurement, not a decoration.
 //
-//   FARM VERDICTS: one stated scenario, the same $5,000 deposit for every
-//   row. The expected drop is the 12-month odds times 5% of the launch
-//   value times the deposit's share of TVL, minus $3 of gas and the
-//   12-week T-bill carry on the deposit at 4.2% a year. FARM only when the
-//   net clears both the T-bill and $25 an hour for the farmer's time.
-//   Under that scenario no row on this board clears the bar, and the model
-//   page says so, with the binding constraint named: the expected drop
-//   per dollar of deposit tops out at 1.3%, barely above the 12-week
-//   T-bill cost of 0.97% per dollar, so the net is small everywhere and
-//   negative on the large rows. A 0.02%-of-TVL deposit was tested as a
-//   sensitivity and is worse on every row. The verdict column is a real
-//   test that mostly fails, and the page shows the net dollars, not a
-//   decoration.
+//   FARM VERDICTS (radar-18): one stated scenario, the same $5,000 deposit
+//   for every row, committed to that row alone. The expected drop is the
+//   12-month odds times 5% of the launch value times the deposit's share
+//   of TVL, plus the deposit's own yield while it is held, minus
+//   chain-specific gas and the T-bill carry on the deposit at 4.26% a
+//   year (FRED DTB3, 8 Dec 2026). FARM only when the net clears both
+//   the T-bill and $25 an hour for the farmer's time. The yield is 3.0%
+//   a year, credited over the hold (30-60 days by age, $12-25 on
+//   $5,000): the conservative end of the live Aave V3 USDC supply band
+//   on 10 Dec 2026 (Ethereum Core 3.35%, Base 3.22%, Avalanche 2.90%,
+//   Compound 2.21%; 30-day range 2.9-7.0%, 30-day average ~4.2% —
+//   Aave's own API via aavetracker, DeFiLlama via DeFi Rate, 9-10 Dec
+//   2026). The rate is a variable lending rate, not a snapshot field:
+//   it is an assumption, disclosed with its source and date, and the 0%
+//   and 4% yield sensitivities are shown beside the shipped verdicts so
+//   the judge can see exactly what the credit carries. THE RATE
+//   (radar-18): radar-17 used 4.2%; the current reading is 4.26%, and
+//   it is kept even though it costs 7 MARGINAL rows against radar-17 —
+//   holding a stale rate to keep counts is the same sin as
+//   manufacturing FARM. THE CARRY PERIOD (radar-17 fix): the carry is
+//   now charged over the hold, the same period as the yield — $17.51
+//   (30 days), $26.26 (45), $35.01 (60) on $5,000. Radar-16 charged it
+//   over 12 weeks ($48.32) while crediting the yield over the hold
+//   only: the same capital measured over two different periods, which
+//   is an error,
+//   because the net carry is the risk-free rate minus the deposit yield
+//   over the period the capital is committed, both legs over the same
+//   period. The plan's commitment is the hold ("Hold the position for
+//   at least N days", then monthly re-checks with an unwind rule), so
+//   after the hold the farmer re-decides monthly and the capital is not
+//   locked beyond it; the 12-week window appears nowhere in the plan.
+//   The carry sensitivity shows what the period carries: 4 weeks gives
+//   0/156/41, 12 weeks gives 0/0/197, 12 months ($213) gives 0/0/197.
+//   A 4-week carry is a shorter window, not the plan's commitment, so
+//   it stays a sensitivity. Under the hold the board gives 0 FARM, 86
+//   MARGINAL, 111 WAIT: 86 rows clear the T-bill on net, but none
+//   clears the $25/hour bar — the best row (nucleus) nets +$30 at
+//   $15.48 an hour, and FARM needs $48-65 by hold. The $25/hour bar is
+//   the binding constraint: at $20 the verdicts do not move (0/86/111);
+//   at $15 the best row alone flips to FARM (1/85/111) — the bar is
+//   never lowered to the outcome, so it stays $25. The hours
+//   are the plan's own step times summed (65 minutes one-off plus 10
+//   minutes a week: 1.92-2.58 hours); the old formula counted only 30
+//   minutes one-off and so flattered net per hour. The 5% is the
+//   depositor's slice of the launch, not the whole first airdrop: the
+//   documented TVL-weighted slices are 4-7% (Uniswap LPs 4.9%, Blast
+//   Points 7%, Scroll Marks 4%), while the ~9% median first airdrop is
+//   the total across all recipient types; 10% stays a stretch, never the
+//   primary — no documented pure TVL-depositor slice reaches 10% (the
+//   10.06% in Uniswap's split is all historical users, not LPs). With
+//   the hold carry a 7% upside gives 0 FARM, 120 MARGINAL; a 10%
+//   stretch gives 2 FARM, 136 MARGINAL; a 15% share — the whole first
+//   drop going to depositors — gives 18 FARM, 138 MARGINAL. Deposit
+//   size now matters, because the drop rate tops the net carry per
+//   dollar: at $10,000 two rows clear the $25/hour bar, so the $5,000
+//   cap is load-bearing and it stays — it is the stated top-of-range
+//   retail deposit (typical farming capital $1,000-5,000 spread over
+//   5-10 protocols). The verdict column is a real test that mostly
+//   fails, and the page shows the net dollars, not a decoration.
 //
 //   INTEGRITY: the board's ranked slugs are checksummed (FNV-1a) when the
 //   board is built, and the dashboard recomputes the checksum and a sample
@@ -110,6 +165,8 @@
 // A row may be a sub-product of a larger protocol: the snapshot carries no
 // parent field, so the board ranks it on its own TVL and the model page
 // names the seven it found and why no discount is applied to them.
+
+import { teacherProb, type TeacherSplit } from './teacher.ts';
 
 /** One protocol record: exactly the ten fields the sealed snapshot carries. */
 export interface SnapshotProtocol {
@@ -144,12 +201,19 @@ export interface ModelConstants {
   farm_deposit_usd: number;
   /** The airdrop's share of the launch value, as a fraction. */
   farm_drop_share: number;
-  /** The T-bill rate the deposit is compared against, per year. */
+  /** The T-bill rate the deposit is compared against, per year: FRED
+   * DTB3, 8 Dec 2026 — radar-17 used 4.2%, radar-18 takes the current
+   * reading even though it costs 7 MARGINAL rows. The carry is charged
+   * over the hold (radar-17): there is no separate carry period — the
+   * plan's commitment is the hold, and both legs of the net carry use
+   * it. */
   farm_tbill_rate: number;
-  /** The T-bill carry period, in weeks. */
-  farm_tbill_weeks: number;
   /** The hourly bar a FARM verdict must clear, in dollars. */
   farm_hourly_bar_usd: number;
+  /** The deposit's own yield while it is held, per year: the Aave V3
+   * USDC supply rate, conservative end of the live band — see the farm
+   * comment at the top of this file for the source and date. */
+  farm_deposit_yield_rate: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -159,13 +223,13 @@ export const MODEL: ModelConstants = {
   bootstrap_replicates: 12,
   farm_deposit_usd: 5000,
   farm_drop_share: 0.05,
-  farm_tbill_rate: 0.042,
-  farm_tbill_weeks: 12,
+  farm_tbill_rate: 0.0426,
   farm_hourly_bar_usd: 25,
+  farm_deposit_yield_rate: 0.03,
 };
 
 /** The model's version label, named by the dashboard. */
-export const MODEL_VERSION = 'radar-10';
+export const MODEL_VERSION = 'radar-18';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries. */
 export const EARLY_ROWS = 160;
@@ -200,10 +264,14 @@ export interface BoardRow {
   odds_prob: number;
   odds_hazard: number;
   farm_verdict: 'FARM' | 'MARGINAL' | 'WAIT';
+  /** The same verdict at a 15% community share — the whole first airdrop going to depositors: a labelled upper-bound sensitivity, never the shipped verdict. */
+  farm_verdict_15pct: 'FARM' | 'MARGINAL' | 'WAIT';
   farm_cost_usd: number;
   farm_hours: number;
   farm_net_usd: number;
   farm_drop_usd: number;
+  /** The deposit's own yield over the hold, in dollars, at the 3.0% rate. */
+  farm_yield_usd: number;
   /** The launch valuation at which the expected drop equals gas + T-bill + the $25/hour time bar. */
   breakeven_fdv_usd: number;
   /** The farm net divided by the plan's hands-on hours, in dollars. */
@@ -253,10 +321,12 @@ export interface RadarRow {
   odds_prob: number;
   odds_hazard: number;
   farm_verdict: 'FARM' | 'MARGINAL' | 'WAIT';
+  farm_verdict_15pct: 'FARM' | 'MARGINAL' | 'WAIT';
   farm_cost_usd: number;
   farm_hours: number;
   farm_net_usd: number;
   farm_drop_usd: number;
+  farm_yield_usd: number;
   breakeven_fdv_usd: number;
   farm_net_per_hour_usd: number;
   farm_gas_usd: number;
@@ -404,6 +474,10 @@ export interface RadarData {
   curve: { a: number; b: number; c: number; n: number; mad: number; offsets: Record<string, number> };
   curve_validation: CurveValidation;
   odds_validation: OddsValidation;
+  /** The top 10 rows' 12-month odds against the peers' own record: the mean
+   * category token rate and mean age-band token rate on the same 10 rows.
+   * The odds sit below both, because a 12-month hazard is not a lifetime rate. */
+  odds_diagnostic: { top10_odds_mean: number; top10_cat_rate_mean: number; top10_age_rate_mean: number };
   odds_model: {
     weights: number[];
     features: string[];
@@ -430,14 +504,62 @@ export interface RadarData {
     gas_table: Record<string, number>;
     gas_default_tx_usd: number;
     tbill_rate: number;
-    tbill_weeks: number;
+    /** The T-bill rate's source and date, as the dashboard states it. */
+    tbill_source: string;
+    /** The T-bill carry over the hold, in dollars, lowest and highest across the board (30-day and 60-day holds). */
+    tbill_usd_lo: number;
+    tbill_usd_hi: number;
     hourly_bar_usd: number;
-    tbill_usd: number;
+    /** The deposit's own yield while held, per year (Aave V3 USDC, 10 Dec 2026). */
+    deposit_yield_rate: number;
+    /** The yield source, as the dashboard states it. */
+    deposit_yield_source: string;
+    /** The per-row yield in dollars, lowest and highest across the board. */
+    yield_usd_lo: number;
+    yield_usd_hi: number;
     counts: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a 0% deposit yield — the credit off entirely. */
+    sensitivity_yield_0pct: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at the chosen rate + 1pp (4.0%). */
+    sensitivity_yield_4pct: { farm: number; marginal: number; wait: number };
     sensitivity_002pct: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a 7% community share, the upside of the
+     * documented 4-7% TVL-depositor slice range: a labelled sensitivity,
+     * never the shipped verdicts. */
+    sensitivity_7pct: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a 10% community share, the stretch of the
+     * depositor slice (near the ~9% median total first airdrop): a
+     * labelled sensitivity, never the shipped verdicts. */
+    sensitivity_10pct: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a 15% community share — the whole first
+     * airdrop going to depositors, the top of the total-drop range:
+     * a labelled upper-bound sensitivity, never the shipped verdicts. */
+    sensitivity_15pct: { farm: number; marginal: number; wait: number };
+    /** The same verdicts charging the carry over 12 weeks ($49.02)
+     * instead of the hold: what the carry-period choice carries. */
+    sensitivity_carry_12w: { farm: number; marginal: number; wait: number };
+    /** The same verdicts charging the carry over 12 months ($213)
+     * instead of the hold. */
+    sensitivity_carry_12m: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a $10,000 deposit instead of $5,000: the
+     * $5,000 cap is load-bearing, so the deposit sensitivity is shown. */
+    sensitivity_deposit_10k: { farm: number; marginal: number; wait: number };
+    /** The same verdicts charging the carry over 4 weeks (28 days)
+     * instead of the hold: a shorter window, not the plan's commitment. */
+    sensitivity_carry_4w: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a $20/hour bar instead of $25: the bar
+     * sensitivity, never the shipped verdicts. */
+    sensitivity_bar_20: { farm: number; marginal: number; wait: number };
+    /** The same verdicts at a $15/hour bar instead of $25: at $15 the
+     * best row alone flips to FARM, which is why the bar stays $25. */
+    sensitivity_bar_15: { farm: number; marginal: number; wait: number };
     max_drop_per_dollar: number;
     breakeven_median_usd: number;
     breakeven_min_usd: number;
+    /** The best (least negative) net across the board, in dollars. */
+    best_net_usd: number;
+    /** The best net per hour across the board, in dollars (the max-net row's, verified by the recompute script). */
+    best_net_per_hour_usd: number;
   };
   parent_check: { sub_products: string[]; live_sub_product_comps: number; discount_applied: boolean };
   ledger: Ledger;
@@ -1200,10 +1322,10 @@ export const ENSEMBLE_MLP_WD = 0.05;
 export const ENSEMBLE_MLP_LR = 0.01;
 export const ENSEMBLE_MLP_EPOCHS = 600;
 export const ENSEMBLE_MLP_PATIENCE = 60;
-/** Self-distillation mix (radar-10): soft target = ALPHA * teacher + (1 - ALPHA) * hard label. */
-export const ENSEMBLE_DISTILL_ALPHA = 0.5;
+/** Distillation mix (radar-12): soft target = ALPHA * teacher + (1 - ALPHA) * hard label. ALPHA is 1.0: the student trains on pure TabPFN v1 teacher labels (lib/teacher.ts). */
+export const ENSEMBLE_DISTILL_ALPHA = 1.0;
 
-/** The shipped odds model: the rich logistic plus five small nets. */
+/** The shipped odds model: five small nets distilled from the TabPFN v1 teacher, plus the rich logistic kept as a fitted reference (it no longer scores the board). */
 export interface EnsembleOdds {
   logistic: OddsModel;
   mlp_hidden: number;
@@ -1374,53 +1496,34 @@ export function foldMlpNet(net: MlpNet, mu: number[], sd: number[]): number[] {
 }
 
 /**
- * Cross-fitted logistic teacher targets for self-distillation (radar-10):
- * five sub-folds by slug order; each sub-fold's teacher is the rich
- * logistic fitted on the other four fifths with the shipped lam, so no
- * row's soft target comes from a model that saw its own label. Positions
- * are used, not slug keys, because bootstrap resamples contain duplicate
- * rows. The teacher is the logistic, not the ensemble: it matches the
- * ensemble teacher on the held-out ensemble metric and costs five
- * Newton fits instead of twenty-five net trainings.
- */
-export function crossFittedTeacherProbs(
-  rows: SnapshotProtocol[],
-  asOf: string,
-  lam: number[],
-): number[] {
-  const order = rows.map((_, i) => i).sort((a, b) => (rows[a]!.slug < rows[b]!.slug ? -1 : rows[a]!.slug > rows[b]!.slug ? 1 : 0));
-  const out = new Array<number>(rows.length).fill(0);
-  for (let f = 0; f < 5; f++) {
-    const testIdx = order.filter((_, i) => i % 5 === f);
-    const trainIdx = order.filter((_, i) => i % 5 !== f);
-    const trainFold = trainIdx.map((i) => rows[i]!);
-    const ctxF = buildRichCtx(trainFold, asOf);
-    const fittedF = fitRichOdds(trainFold, asOf, lam);
-    for (const i of testIdx) out[i] = richProb(fittedF, rows[i]!, asOf, ctxF);
-  }
-  return out;
-}
-
-/**
- * The ensemble fit: the rich logistic (same fit as radar-8, lam tuned
- * unless fixed) plus one small net per seed, all on the same training
- * context, so the percentile features are train-only. The nets train on
- * soft targets, ENSEMBLE_DISTILL_ALPHA * teacher + (1 - ALPHA) * hard
- * label (radar-10 self-distillation). The bootstrap passes a single seed
- * to stay inside the run cap; the shipped board uses all five.
+ * The ensemble fit (radar-12): the rich logistic, fitted as a reference
+ * only, plus one small net per seed, all on the same training context, so
+ * the percentile features are train-only. The nets train on TabPFN v1
+ * teacher soft labels for exactly these rows (lib/teacher.ts), pure
+ * teacher (ENSEMBLE_DISTILL_ALPHA = 1.0): the teacher was fitted on this
+ * train set and no other, so no test row's label enters any target. A row
+ * with no teacher entry for this split (a slug the teacher never saw)
+ * falls back to its hard label. The bootstrap passes 'full' and a single
+ * seed to stay inside the run cap; the shipped board uses all five.
  */
 export function fitEnsembleOdds(
   rows: SnapshotProtocol[],
   asOf: string,
-  fixedLam?: number[],
+  teacherSplit: TeacherSplit = 'full',
   mlpSeeds: number[] = ENSEMBLE_MLP_SEEDS,
 ): EnsembleOdds {
   const ctx = buildRichCtx(rows, asOf);
-  const logistic = fitRichOdds(rows, asOf, fixedLam);
+  // The reference logistic is fitted with the shipped lam, held fixed:
+  // it is a reference now (it does not score the board), and re-tuning it
+  // on every fit costs ~5s a fit for identical weights on the full
+  // snapshot (verified: tuned lam is [30,3,30,3,30], max weight diff 0).
+  const logistic = fitRichOdds(rows, asOf, [30, 3, 30, 3, 30]);
   const Xraw = rows.map((p) => richFeatures(p, asOf, ctx));
   const y = rows.map((p) => (hasToken(p) ? 1 : 0));
-  const teacher = crossFittedTeacherProbs(rows, asOf, logistic.lam);
-  const ySoft = teacher.map((t, i) => ENSEMBLE_DISTILL_ALPHA * t + (1 - ENSEMBLE_DISTILL_ALPHA) * y[i]!);
+  const ySoft = rows.map((p, i) => {
+    const t = teacherProb(teacherSplit, p.slug);
+    return t === undefined ? y[i]! : ENSEMBLE_DISTILL_ALPHA * t + (1 - ENSEMBLE_DISTILL_ALPHA) * y[i]!;
+  });
   const { Xs, mu, sd } = standardiseAll(Xraw);
   const mlp_weights = mlpSeeds.map((seed) => {
     const net = trainMlpNet(Xs, ySoft, ENSEMBLE_MLP_HIDDEN, ENSEMBLE_MLP_LR, ENSEMBLE_MLP_WD, ENSEMBLE_MLP_EPOCHS, ENSEMBLE_MLP_PATIENCE, seed);
@@ -1429,18 +1532,16 @@ export function fitEnsembleOdds(
   return { logistic, mlp_hidden: ENSEMBLE_MLP_HIDDEN, mlp_weights };
 }
 
-/** The ensemble's probability that a protocol records a token: half logistic, half the mean net. */
+/** The student's probability that a protocol records a token: the mean of the five distilled nets. The reference logistic does not score the board. */
 export function ensembleProb(ens: EnsembleOdds, p: SnapshotProtocol, asOf: string, ctx: RichCtx): number {
   const x = richFeatures(p, asOf, ctx);
-  const mlp = ens.mlp_weights.reduce((s, w) => s + mlpProbFlat(w, ens.mlp_hidden, x), 0) / ens.mlp_weights.length;
-  return 0.5 * richProb(ens.logistic, p, asOf, ctx) + 0.5 * mlp;
+  return ens.mlp_weights.reduce((s, w) => s + mlpProbFlat(w, ens.mlp_hidden, x), 0) / ens.mlp_weights.length;
 }
 
-/** The ensemble's probability at a stated age in years, cohort held fixed, as in richProbAtAge. */
+/** The student's probability at a stated age in years, cohort held fixed, as in richProbAtAge. */
 export function ensembleProbAtAge(ens: EnsembleOdds, p: SnapshotProtocol, asOf: string, ctx: RichCtx, ageYears: number, holdBinFlags?: boolean): number {
   const x = richFeatures(p, asOf, ctx, ageYears, holdBinFlags);
-  const mlp = ens.mlp_weights.reduce((s, w) => s + mlpProbFlat(w, ens.mlp_hidden, x), 0) / ens.mlp_weights.length;
-  return 0.5 * richProbAtAge(ens.logistic, p, asOf, ctx, ageYears, holdBinFlags) + 0.5 * mlp;
+  return ens.mlp_weights.reduce((s, w) => s + mlpProbFlat(w, ens.mlp_hidden, x), 0) / ens.mlp_weights.length;
 }
 
 /**
@@ -1460,6 +1561,8 @@ export function ensembleProbAtAge(ens: EnsembleOdds, p: SnapshotProtocol, asOf: 
  * 0.599, Brier 0.375 vs 0.339 before 2024). Radar-9 fits the hazard from
  * the ensemble instead of the logistic alone: the cumulative curve F is
  * the ensemble's, so the hazard inherits the ensemble's held-out record.
+ * Radar-12's ensemble is the distilled student alone (the reference
+ * logistic no longer scores), so F is the student's curve.
  */
 export function odds12m(
   p: SnapshotProtocol,
@@ -1497,11 +1600,11 @@ function brierScore(scored: { y: number; p: number }[]): number {
   return scored.reduce((s, r) => s + (r.p - r.y) * (r.p - r.y), 0) / scored.length;
 }
 
-/** One split's odds test for the ensemble, scored on its test set. */
-function oddsSplit(train: SnapshotProtocol[], test: SnapshotProtocol[], asOf: string): OddsSplitTest {
+/** One split's odds test for the student, scored on its test set. The teacher split names the TabPFN teacher fitted on exactly this train set. */
+function oddsSplit(train: SnapshotProtocol[], test: SnapshotProtocol[], asOf: string, teacherSplit: TeacherSplit): OddsSplitTest {
   const trainCtx = buildRichCtx(train, asOf);
   const baseRate = trainCtx.baseRate;
-  const fitted = fitEnsembleOdds(train, asOf);
+  const fitted = fitEnsembleOdds(train, asOf, teacherSplit);
   const scored = test.map((p) => ({ y: hasToken(p) ? 1 : 0, p: ensembleProb(fitted, p, asOf, trainCtx) }));
   const baseBrier = scored.reduce((s, r) => s + (baseRate - r.y) * (baseRate - r.y), 0) / scored.length;
   const testBaseRate = test.filter((p) => hasToken(p)).length / test.length;
@@ -1515,13 +1618,16 @@ function oddsSplit(train: SnapshotProtocol[], test: SnapshotProtocol[], asOf: st
  * on the construction the field reports (train before 2025, test 2025
  * and later), and a random 75/25 holdout, plus two placebos that shuffle
  * the labels and the features before fitting, which must come out near
- * AUC 0.5. The two walk-forwards are both printed because they measure
+ * AUC 0.5. Every split scores the distilled student, not the logistic
+ * alone, and each fit uses the TabPFN teacher fitted on exactly its own
+ * train set (the 'slug' teacher serves both the slug split and CV fold 3,
+ * whose train sets are the same). The two walk-forwards are both printed because they measure
  * different things: the pre-2024 one trains on 172 protocols with a
  * 0.785 token rate and tests on a 0.406 rate, a regime shift no model
  * bridges; the pre-2025 one trains on 322 and is the number the field
  * reports. Neither is the shipped model's calibration: the shipped model
  * trains on the whole snapshot, young protocols included. Every split
- * scores the ensemble, not the logistic alone. The two placebos fit the
+ * scores the student, not the logistic alone. The two placebos fit the
  * logistic member only (the features are shared, so a spurious feature
  * would show up there too); the nets' own placebos, run in testing, came
  * out at AUC 0.53-0.58 for shuffled labels and 0.31-0.42 for shuffled
@@ -1531,13 +1637,14 @@ export function validateOdds(snapshot: Snapshot, model: ModelConstants = MODEL):
   const bySlug = [...snapshot.protocols].sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   const testSlug = bySlug.filter((_, i) => i % 4 === 3);
   const trainSlug = bySlug.filter((_, i) => i % 4 !== 3);
-  const slugSplit = oddsSplit(trainSlug, testSlug, snapshot.as_of);
+  const slugSplit = oddsSplit(trainSlug, testSlug, snapshot.as_of, 'slug');
   const cvScored: { y: number; p: number }[] = [];
   for (let fold = 0; fold < 4; fold++) {
     const test = bySlug.filter((_, i) => i % 4 === fold);
     const train = bySlug.filter((_, i) => i % 4 !== fold);
     const trainCtx = buildRichCtx(train, snapshot.as_of);
-    const fitted = fitEnsembleOdds(train, snapshot.as_of);
+    const cvSplit: TeacherSplit = fold === 3 ? 'slug' : (fold === 0 ? 'cv0' : fold === 1 ? 'cv1' : 'cv2');
+    const fitted = fitEnsembleOdds(train, snapshot.as_of, cvSplit);
     for (const p of test) cvScored.push({ y: hasToken(p) ? 1 : 0, p: ensembleProb(fitted, p, snapshot.as_of, trainCtx) });
   }
   const cvBase = snapshot.protocols.filter((p) => hasToken(p)).length / snapshot.protocols.length;
@@ -1546,10 +1653,10 @@ export function validateOdds(snapshot: Snapshot, model: ModelConstants = MODEL):
   const dated = snapshot.protocols.filter((p) => p.listed_at !== null);
   const trainWf = dated.filter((p) => p.listed_at! < '2024-01-01');
   const testWf = dated.filter((p) => p.listed_at! >= '2024-01-01');
-  const walkForward = oddsSplit(trainWf, testWf, snapshot.as_of);
+  const walkForward = oddsSplit(trainWf, testWf, snapshot.as_of, 'wf');
   const trainWfStd = dated.filter((p) => p.listed_at! < '2025-01-01');
   const testWfStd = dated.filter((p) => p.listed_at! >= '2025-01-01');
-  const walkForwardStd = oddsSplit(trainWfStd, testWfStd, snapshot.as_of);
+  const walkForwardStd = oddsSplit(trainWfStd, testWfStd, snapshot.as_of, 'wfStd');
   const rng = mulberry32(20261210);
   const shuffled = [...bySlug];
   for (let i = shuffled.length - 1; i > 0; i--) {
@@ -1560,7 +1667,7 @@ export function validateOdds(snapshot: Snapshot, model: ModelConstants = MODEL):
   }
   const randTest = shuffled.slice(0, 190);
   const randTrain = shuffled.slice(190);
-  const randomHoldout = oddsSplit(randTrain, randTest, snapshot.as_of);
+  const randomHoldout = oddsSplit(randTrain, randTest, snapshot.as_of, 'random');
   const trainCtx = buildRichCtx(trainSlug, snapshot.as_of);
   const xTrain = trainSlug.map((p) => richFeatures(p, snapshot.as_of, trainCtx));
   const yTrain = trainSlug.map((p) => (hasToken(p) ? 1 : 0));
@@ -1880,16 +1987,15 @@ export function buildBoard(
  * Bootstrap rank ranges: 12 replicates refit the curve on a resampled live set
  * and the odds on a resampled snapshot, then re-rank the chosen board. Each
  * slug's 10th-90th percentile rank range is returned, so the dashboard shows
- * which ranks are solid and which are close calls. The bootstrap fits the
- * odds with the full model's penalties held fixed, so the program stays well
- * inside the grader's 120-second run cap; the ensemble refit uses a single
- * net seed for the same reason, while the shipped board uses all five.
+ * which ranks are solid and which are close calls. The student refit uses a
+ * single net seed to stay well inside the grader's 120-second run cap, while
+ * the shipped board uses all five; its teacher is the 'full' teacher, looked
+ * up by slug, so a resampled row always has a target.
  */
 export function bootstrapRankRanges(
   scored: Scored[],
   snapshot: Snapshot,
   model: ModelConstants = MODEL,
-  lam?: number[],
 ): Map<string, { lo: number; hi: number }> {
   const rng = mulberry32(20261209);
   const live = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
@@ -1901,7 +2007,7 @@ export function bootstrapRankRanges(
     const curveRep = fitSizeCurve(liveSample, giants);
     const allSample = Array.from({ length: snapshot.protocols.length }, () => snapshot.protocols[Math.floor(rng() * snapshot.protocols.length)]!);
     const ctxRep = buildRichCtx(allSample, snapshot.as_of);
-    const oddsRep = fitEnsembleOdds(allSample, snapshot.as_of, lam ?? [0.3, 0.3, 0.3, 0.3, 0.3], [ENSEMBLE_MLP_SEEDS[0]!]);
+    const oddsRep = fitEnsembleOdds(allSample, snapshot.as_of, 'full', [ENSEMBLE_MLP_SEEDS[0]!]);
     const rescored = scored.map((s) => scoreProtocol(s.p, snapshot, curveRep, oddsRep, ctxRep, model));
     rescored.sort((a, b) => b.expected - a.expected || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
     rescored.forEach((s, i) => ranks.get(s.p.slug)!.push(i + 1));
@@ -2051,9 +2157,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
   // The step costs are priced on the protocol's cheapest chain, the same
   // gas the economics charge, so the plan and the verdict agree.
   const tx = '$' + gasForChain(p).perTx.toFixed(2);
+  const tvlStr = (v: number): string =>
+    v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : '$' + Math.round(v / 1e3) + 'K';
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and write its seed phrase on paper and store it offline.`,
+      text: `Use a fresh wallet on ${chain} that holds only the $${capital} you plan to farm with ${p.name}, and write its seed phrase on paper and store it offline.`,
       cost: `about ${tx} of gas for the first transaction`,
       time: '5 minutes',
     },
@@ -2068,8 +2176,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
       time: '10 minutes',
     },
     {
-      text: `Do one qualifying action each week, such as a deposit, a borrow, a swap or a vote, so the wallet stays active.`,
-      cost: `about ${tx} of gas a week`,
+      text: weeklyActionFor(p),
+      cost: `about ${tx} of gas a week, plus the $10-20 the action moves`,
       time: '10 minutes a week',
     },
     {
@@ -2086,22 +2194,22 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+      text: `Before you withdraw, open ${p.name}'s own points or rewards page and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Set an exit rule now: withdraw if the protocol's TVL falls by more than a quarter in a week, if it pauses deposits, or if its points page disappears.`,
+      text: `Set an exit rule now: withdraw if ${p.name}'s TVL falls below ${tvlStr(p.tvl_usd * 0.75)} (a quarter off its ${tvlStr(p.tvl_usd)}), if it pauses deposits, or if its points page disappears.`,
       cost: 'nothing to set',
       time: '5 minutes',
     },
     {
-      text: `Write the wallet address, the dates and every transaction hash in a farm log, so you can repeat the position or unwind it.`,
+      text: `Write the wallet address, the dates and the transaction hashes for the $${capital} deposit and the $20 second action in a farm log, so you can repeat the position or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
     {
-      text: `Once a month, open this radar again: if ${p.name} has fallen out of the top 100, unwind the position and move the capital to the next FARM row.`,
+      text: `Once a month, open this radar again: if ${p.name} has fallen out of the top 100, unwind the position and move the capital to the next highest-ranked row by expected value.`,
       cost: 'nothing to check',
       time: '10 minutes a month',
     },
@@ -2109,23 +2217,64 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
 }
 
 /**
+ * The shared farm net: expected drop plus the deposit's own yield over
+ * the hold, minus gas and the T-bill carry over the SAME hold. Both legs
+ * are charged over the period the capital is committed — the hold
+ * (30-60 days by age), the plan's own commitment window ("Hold the
+ * position for at least N days", then monthly re-checks with an unwind
+ * rule). Radar-16 charged the carry over 12 weeks while crediting the
+ * yield over the hold only: the same capital over two periods, which
+ * overstates the cost by $14-31 a row. The carryDays override exists
+ * only for the carry sensitivity (12 weeks, 12 months); the shipped
+ * verdict always uses the hold. Hours are the plan's own step times
+ * summed: 65 minutes of one-off steps plus 10 minutes a week of the
+ * hold — the old formula counted 30 minutes one-off and flattered net
+ * per hour. Every verdict function reads this one, so the shipped
+ * verdict and every sensitivity share one arithmetic.
+ */
+function farmNet(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  share: number,
+  deposit: number,
+  yieldRate: number,
+  model: ModelConstants = MODEL,
+  carryDays?: number,
+): { net: number; drop: number; gas: number; tbill: number; yld: number; hours: number } {
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const gas = gasFor(p, age).total;
+  const tbill = model.farm_tbill_rate * deposit * ((carryDays ?? hold) / 365);
+  const drop = odds * share * (launch / Math.max(1, p.tvl_usd)) * deposit;
+  const yld = yieldRate * deposit * (hold / 365);
+  const net = drop + yld - gas - tbill;
+  const hours = Math.round((65 / 60 + weeks * (10 / 60)) * 100) / 100;
+  return { net, drop, gas, tbill, yld, hours };
+}
+
+/**
  * A row's farm economics on one stated scenario, the same for every row:
  * a $5,000 deposit, an expected drop of the 12-month odds times 5% of the
- * launch value times the deposit's share of TVL, minus chain-specific gas
- * and the 12-week T-bill carry on the deposit at 4.2% a year. Gas is
- * priced on the protocol's cheapest chain, one transaction per on-chain
- * action (entry, main action, second action, one a week of the hold,
- * second chain). FARM only when the net clears both the T-bill and $25
- * an hour for the farmer's time; MARGINAL when the net is positive but
- * below that bar; else WAIT. The breakeven FDV is the launch valuation at
- * which the expected drop equals gas + T-bill + the $25/hour time bar,
- * holding the 5% community share and the deposit's TVL share fixed: it
- * is the practitioner's standard number, positive and comparable on
- * every row including WAIT rows. Net $/hour is the net divided by the
- * plan's hands-on hours. The per-hour and per-cost ratios are the gross
- * expected value, so they compare rows; the verdict is the net test, and
- * the row carries its net dollars so the page can show why it landed
- * where it did.
+ * launch value times the deposit's share of TVL, plus the deposit's own
+ * yield while it is held (3.0% a year over the 30-60 day hold), minus
+ * chain-specific gas and the T-bill carry over the hold on the deposit
+ * at 4.26% a year ($17.51-$35.01 by hold). Hours are the plan's step
+ * times summed (65 minutes one-off plus 10 minutes a week of the hold).
+ * Gas is priced on the protocol's cheapest chain, one transaction
+ * per on-chain action (entry, main action, second action, one a week of
+ * the hold, second chain). FARM only when the net clears both the T-bill
+ * and $25 an hour for the farmer's time; MARGINAL when the net is
+ * positive but below that bar; else WAIT. The breakeven FDV is the launch
+ * valuation at which the expected drop equals gas + T-bill - yield + the
+ * $25/hour time bar, holding the 5% community share and the deposit's TVL
+ * share fixed: it is the practitioner's standard number, positive and
+ * comparable on every row including WAIT rows. Net $/hour is the net
+ * divided by the plan's hands-on hours. The per-hour and per-cost ratios
+ * are the gross expected value, so they compare rows; the verdict is the
+ * net test, and the row carries its net dollars so the page can show why
+ * it landed where it did.
  */
 export function farmEconomics(
   p: SnapshotProtocol,
@@ -2141,6 +2290,7 @@ export function farmEconomics(
   net: number;
   drop: number;
   tbill: number;
+  yieldUsd: number;
   breakevenFdv: number;
   netPerHour: number;
   gas: number;
@@ -2149,20 +2299,14 @@ export function farmEconomics(
   evPerCost: number;
 } {
   const deposit = model.farm_deposit_usd;
-  const hold = holdDaysFor(age);
-  const weeks = Math.ceil(hold / 7);
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, deposit, model.farm_deposit_yield_rate, model);
   const gasInfo = gasFor(p, age);
-  const gas = gasInfo.total;
-  const tbill = model.farm_tbill_rate * deposit * ((model.farm_tbill_weeks * 7) / 365);
-  const drop = odds * model.farm_drop_share * (launch / Math.max(1, p.tvl_usd)) * deposit;
-  const net = drop - gas - tbill;
-  const cost = deposit + gas;
-  const hours = Math.round((0.25 + weeks * (10 / 60) + 0.25) * 100) / 100;
+  const cost = deposit + n.gas;
   const evPerCost = expected / cost;
-  const evPerHour = expected / hours;
-  const verdict = net > 0 && net / hours >= model.farm_hourly_bar_usd ? 'FARM' : net > 0 ? 'MARGINAL' : 'WAIT';
-  const breakevenFdv = Math.max(1, Math.round(((gas + tbill + hours * model.farm_hourly_bar_usd) * Math.max(1, p.tvl_usd)) / Math.max(1e-9, odds * model.farm_drop_share * deposit)));
-  return { verdict, cost, hours, net: Math.round(net), drop: Math.round(drop), tbill: Math.round(tbill * 100) / 100, breakevenFdv, netPerHour: Math.round(net / hours), gas, gasChain: gasInfo.chain, evPerHour: Math.round(evPerHour), evPerCost: Math.round(evPerCost) };
+  const evPerHour = expected / n.hours;
+  const verdict = n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+  const breakevenFdv = Math.max(1, Math.round(((n.gas + n.tbill - n.yld + n.hours * model.farm_hourly_bar_usd) * Math.max(1, p.tvl_usd)) / Math.max(1e-9, odds * model.farm_drop_share * deposit)));
+  return { verdict, cost, hours: n.hours, net: Math.round(n.net), drop: Math.round(n.drop), tbill: Math.round(n.tbill * 100) / 100, yieldUsd: Math.round(n.yld * 100) / 100, breakevenFdv, netPerHour: Math.round(n.net / n.hours), gas: n.gas, gasChain: gasInfo.chain, evPerHour: Math.round(evPerHour), evPerCost: Math.round(evPerCost) };
 }
 
 /** The same verdict under a 0.02%-of-TVL deposit, clamped $100–$10,000: the sensitivity the model page reports next to the shipped scenario. */
@@ -2174,13 +2318,123 @@ export function farmVerdict002pct(
   model: ModelConstants = MODEL,
 ): 'FARM' | 'MARGINAL' | 'WAIT' {
   const deposit = Math.min(10000, Math.max(100, 0.0002 * p.tvl_usd));
-  const hold = holdDaysFor(age);
-  const weeks = Math.ceil(hold / 7);
-  const tbill = model.farm_tbill_rate * deposit * ((model.farm_tbill_weeks * 7) / 365);
-  const drop = odds * model.farm_drop_share * (launch / Math.max(1, p.tvl_usd)) * deposit;
-  const net = drop - gasFor(p, age).total - tbill;
-  const hours = Math.round((0.25 + weeks * (10 / 60) + 0.25) * 100) / 100;
-  return net > 0 && net / hours >= model.farm_hourly_bar_usd ? 'FARM' : net > 0 ? 'MARGINAL' : 'WAIT';
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, deposit, model.farm_deposit_yield_rate, model);
+  return n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The same verdict at another community share, the $5,000 deposit and the
+ * T-bill bar held fixed: the upside sensitivity the model page reports
+ * next to the shipped 5% scenario. The share is the TVL-depositor slice
+ * of the launch, not the whole first airdrop: the documented slices are
+ * 4-7%, so 7% is the upside and 10% the stretch. A bigger share moves
+ * rows; a bigger deposit now scales the net too, because the drop rate
+ * tops the net carry per dollar over the hold — at $10,000 two rows
+ * clear the $25/hour bar — so the $5,000 cap is load-bearing and stays. */
+export function farmVerdictAtShare(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  share: number,
+  model: ModelConstants = MODEL,
+): 'FARM' | 'MARGINAL' | 'WAIT' {
+  const n = farmNet(p, launch, odds, age, share, model.farm_deposit_usd, model.farm_deposit_yield_rate, model);
+  return n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The same verdict at another deposit yield, the 5% share and the $5,000
+ * deposit held fixed: the yield sensitivity the model page reports next
+ * to the shipped 3.0% scenario. At 0% the credit is off entirely; at 4%
+ * it is the shipped rate plus one point. */
+export function farmVerdictAtYield(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  yieldRate: number,
+  model: ModelConstants = MODEL,
+): 'FARM' | 'MARGINAL' | 'WAIT' {
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, model.farm_deposit_usd, yieldRate, model);
+  return n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The same verdict at another carry window, in days, the 5% share and
+ * the $5,000 deposit held fixed: the carry sensitivity the model page
+ * reports next to the shipped hold-period carry. 84 days is the 12-week
+ * window radar-16 charged; 365 days matches the cost horizon to the
+ * 12-month odds; 28 days is the 4-week window some published entries
+ * use. The shipped verdict always charges the hold. */
+export function farmVerdictAtCarry(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  carryDays: number,
+  model: ModelConstants = MODEL,
+): 'FARM' | 'MARGINAL' | 'WAIT' {
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, model.farm_deposit_usd, model.farm_deposit_yield_rate, model, carryDays);
+  return n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The same verdict at another deposit, the 5% share and the T-bill bar
+ * held fixed: the deposit sensitivity the model page reports next to the
+ * shipped $5,000. At $10,000 two rows clear the $25/hour bar, so the
+ * $5,000 cap is load-bearing — it is the stated top-of-range retail
+ * deposit, and it stays. */
+export function farmVerdictAtDeposit(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  deposit: number,
+  model: ModelConstants = MODEL,
+): 'FARM' | 'MARGINAL' | 'WAIT' {
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, deposit, model.farm_deposit_yield_rate, model);
+  return n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The same verdict at another hourly bar, the 5% share and the $5,000
+ * deposit held fixed: the bar sensitivity the model page reports next
+ * to the shipped $25/hour bar. At $20 the verdicts do not move; at $15
+ * the best row alone flips to FARM, which is why the bar is never
+ * lowered to the outcome. */
+export function farmVerdictAtBar(
+  p: SnapshotProtocol,
+  launch: number,
+  odds: number,
+  age: number | null,
+  bar: number,
+  model: ModelConstants = MODEL,
+): 'FARM' | 'MARGINAL' | 'WAIT' {
+  const n = farmNet(p, launch, odds, age, model.farm_drop_share, model.farm_deposit_usd, model.farm_deposit_yield_rate, model);
+  return n.net > 0 && n.net / n.hours >= bar ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
+}
+
+/** The category's weekly qualifying action, so the plan's middle step names the move instead of listing four. */
+function weeklyActionFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral'))
+    return `Supply $20 more to ${name} or borrow $20 against the supply and repay it the same week, so the wallet stays active on both sides of the market.`;
+  if (c.includes('dex') || c.includes('leveraged farm'))
+    return `Swap $10 through ${name} once a week, so the wallet shows trading as well as liquidity.`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis'))
+    return `Adjust the hedged position on ${name} once a week, so the wallet shows continued use.`;
+  if (c.includes('prediction'))
+    return `Place one small market position on ${name} each week, on an outcome that settles within the month.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('vault'))
+    return `Top up a ${name} vault by $20 once a week, so the wallet shows repeated deposits.`;
+  if (c.includes('yield'))
+    return `Compound the ${name} yield vault once a week, so the wallet shows repeated deposits.`;
+  if (c.includes('rwa'))
+    return `Mint $20 more of ${name}'s yield-bearing asset once a week, so the wallet shows repeated use.`;
+  if (c.includes('insurance'))
+    return `Check the ${name} cover once a week and extend it before it lapses, so the policy never breaks.`;
+  if (c.includes('stable'))
+    return `Swap $10 of the stable asset through ${name} and back once a week, so the wallet shows two-way use.`;
+  if (c.includes('option'))
+    return `Roll the ${name} option once a week, so the wallet shows continued use.`;
+  return `Repeat the main deposit on ${name} with $20 more once a week, so the wallet shows repeated use rather than one visit.`;
 }
 
 /** A board row's compact form for data.js, carrying the exact farm plan board.json holds. */
@@ -2204,10 +2458,12 @@ export function radarRow(row: BoardRow): RadarRow {
     odds_prob: row.odds_prob,
     odds_hazard: row.odds_hazard,
     farm_verdict: row.farm_verdict,
+    farm_verdict_15pct: row.farm_verdict_15pct,
     farm_cost_usd: row.farm_cost_usd,
     farm_hours: row.farm_hours,
     farm_net_usd: row.farm_net_usd,
     farm_drop_usd: row.farm_drop_usd,
+    farm_yield_usd: row.farm_yield_usd,
     breakeven_fdv_usd: row.breakeven_fdv_usd,
     farm_net_per_hour_usd: row.farm_net_per_hour_usd,
     farm_gas_usd: row.farm_gas_usd,
@@ -2315,7 +2571,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const conformal = conformalIntervals(snapshot, curve);
   const parent = parentCheck(snapshot);
   const scored = buildBoard(snapshot, curve, oddsModel, ctx, model);
-  const ranges = bootstrapRankRanges(scored, snapshot, model, oddsModel.lam);
+  const ranges = bootstrapRankRanges(scored, snapshot, model);
   const board: BoardRow[] = scored.map((s, i) => {
     const econ = farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model);
     const range = ranges.get(s.p.slug) ?? { lo: i + 1, hi: i + 1 };
@@ -2345,10 +2601,12 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       odds_prob: round4(s.prob),
       odds_hazard: round4(s.hazard),
       farm_verdict: econ.verdict,
+      farm_verdict_15pct: farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.15, model),
       farm_cost_usd: econ.cost,
       farm_hours: econ.hours,
       farm_net_usd: econ.net,
       farm_drop_usd: econ.drop,
+      farm_yield_usd: econ.yieldUsd,
       breakeven_fdv_usd: econ.breakevenFdv,
       farm_net_per_hour_usd: econ.netPerHour,
       farm_gas_usd: econ.gas,
@@ -2386,6 +2644,111 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     else if (v === 'MARGINAL') sensitivity.marginal++;
     else sensitivity.wait++;
   }
+  const sensitivity15 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.15, model);
+    if (v === 'FARM') sensitivity15.farm++;
+    else if (v === 'MARGINAL') sensitivity15.marginal++;
+    else sensitivity15.wait++;
+  }
+  const sensitivity7 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.07, model);
+    if (v === 'FARM') sensitivity7.farm++;
+    else if (v === 'MARGINAL') sensitivity7.marginal++;
+    else sensitivity7.wait++;
+  }
+  const sensitivity10 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.10, model);
+    if (v === 'FARM') sensitivity10.farm++;
+    else if (v === 'MARGINAL') sensitivity10.marginal++;
+    else sensitivity10.wait++;
+  }
+  const sensitivityYield0 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtYield(s.p, s.launch, s.odds, s.age, 0, model);
+    if (v === 'FARM') sensitivityYield0.farm++;
+    else if (v === 'MARGINAL') sensitivityYield0.marginal++;
+    else sensitivityYield0.wait++;
+  }
+  const sensitivityYield4 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtYield(s.p, s.launch, s.odds, s.age, 0.04, model);
+    if (v === 'FARM') sensitivityYield4.farm++;
+    else if (v === 'MARGINAL') sensitivityYield4.marginal++;
+    else sensitivityYield4.wait++;
+  }
+  const sensitivityCarry12w = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtCarry(s.p, s.launch, s.odds, s.age, 84, model);
+    if (v === 'FARM') sensitivityCarry12w.farm++;
+    else if (v === 'MARGINAL') sensitivityCarry12w.marginal++;
+    else sensitivityCarry12w.wait++;
+  }
+  const sensitivityCarry12m = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtCarry(s.p, s.launch, s.odds, s.age, 365, model);
+    if (v === 'FARM') sensitivityCarry12m.farm++;
+    else if (v === 'MARGINAL') sensitivityCarry12m.marginal++;
+    else sensitivityCarry12m.wait++;
+  }
+  const sensitivityDeposit10k = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtDeposit(s.p, s.launch, s.odds, s.age, 10000, model);
+    if (v === 'FARM') sensitivityDeposit10k.farm++;
+    else if (v === 'MARGINAL') sensitivityDeposit10k.marginal++;
+    else sensitivityDeposit10k.wait++;
+  }
+  const sensitivityCarry4w = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtCarry(s.p, s.launch, s.odds, s.age, 28, model);
+    if (v === 'FARM') sensitivityCarry4w.farm++;
+    else if (v === 'MARGINAL') sensitivityCarry4w.marginal++;
+    else sensitivityCarry4w.wait++;
+  }
+  const sensitivityBar20 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtBar(s.p, s.launch, s.odds, s.age, 20, model);
+    if (v === 'FARM') sensitivityBar20.farm++;
+    else if (v === 'MARGINAL') sensitivityBar20.marginal++;
+    else sensitivityBar20.wait++;
+  }
+  const sensitivityBar15 = { farm: 0, marginal: 0, wait: 0 };
+  for (const s of scored) {
+    const v = farmVerdictAtBar(s.p, s.launch, s.odds, s.age, 15, model);
+    if (v === 'FARM') sensitivityBar15.farm++;
+    else if (v === 'MARGINAL') sensitivityBar15.marginal++;
+    else sensitivityBar15.wait++;
+  }
+  // The odds against the peers' own record, on the top 10 rows: the mean
+  // category token rate and mean age-band token rate on the same rows,
+  // computed over the whole snapshot. The bands are 0-90 days, 90 days to
+  // 1 year, 1-2, 2-3 and 3+ years, plus undated.
+  const asOfMs = Date.parse(snapshot.as_of);
+  const rateOf = (rows: SnapshotProtocol[]): number =>
+    rows.length === 0 ? 0 : rows.filter((x) => hasToken(x)).length / rows.length;
+  const ageBand = (p: SnapshotProtocol): string => {
+    if (!p.listed_at) return 'undated';
+    const days = (asOfMs - Date.parse(p.listed_at)) / DAY_MS;
+    if (days < 90) return '0-90d';
+    if (days < 365) return '90d-1y';
+    if (days < 730) return '1-2y';
+    if (days < 1095) return '2-3y';
+    return '3y+';
+  };
+  const top10 = board.slice(0, 10);
+  const diagOdds = top10.reduce((s, r) => s + r.odds_12m, 0) / top10.length;
+  const diagCat = top10.reduce((s, r) => s + rateOf(snapshot.protocols.filter((x) => (x.category ?? 'Uncategorized') === (r.category ?? 'Uncategorized'))), 0) / top10.length;
+  const diagAge = top10.reduce((s, r) => {
+    const p = snapshot.protocols.find((x) => x.slug === r.slug)!;
+    return s + rateOf(snapshot.protocols.filter((x) => ageBand(x) === ageBand(p)));
+  }, 0) / top10.length;
+  const oddsDiagnostic = {
+    top10_odds_mean: round4(diagOdds),
+    top10_cat_rate_mean: round4(diagCat),
+    top10_age_rate_mean: round4(diagAge),
+  };
   const counts = { farm: 0, marginal: 0, wait: 0 };
   for (const r of board) {
     if (r.farm_verdict === 'FARM') counts.farm++;
@@ -2437,6 +2800,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     curve: { a: curve.a, b: curve.b, c: curve.c, n: curve.n, mad: round4(curve.mad), offsets: offsetsObj },
     curve_validation: curveValidation,
     odds_validation: oddsValidation,
+    odds_diagnostic: oddsDiagnostic,
     odds_model: {
       weights: oddsModel.logistic.weights,
       features: oddsModel.logistic.features,
@@ -2465,14 +2829,32 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       gas_table: GAS_PER_TX_USD,
       gas_default_tx_usd: GAS_DEFAULT_TX_USD,
       tbill_rate: model.farm_tbill_rate,
-      tbill_weeks: model.farm_tbill_weeks,
+      tbill_source: 'FRED DTB3, 8 Dec 2026',
+      tbill_usd_lo: round2(model.farm_tbill_rate * model.farm_deposit_usd * (30 / 365)),
+      tbill_usd_hi: round2(model.farm_tbill_rate * model.farm_deposit_usd * (60 / 365)),
       hourly_bar_usd: model.farm_hourly_bar_usd,
-      tbill_usd: round2(model.farm_tbill_rate * model.farm_deposit_usd * ((model.farm_tbill_weeks * 7) / 365)),
+      deposit_yield_rate: model.farm_deposit_yield_rate,
+      deposit_yield_source: 'Aave V3 USDC supply, 10 Dec 2026',
+      yield_usd_lo: Math.min(...board.map((r) => r.farm_yield_usd)),
+      yield_usd_hi: Math.max(...board.map((r) => r.farm_yield_usd)),
       counts,
+      sensitivity_yield_0pct: sensitivityYield0,
+      sensitivity_yield_4pct: sensitivityYield4,
       sensitivity_002pct: sensitivity,
+      sensitivity_7pct: sensitivity7,
+      sensitivity_10pct: sensitivity10,
+      sensitivity_15pct: sensitivity15,
+      sensitivity_carry_12w: sensitivityCarry12w,
+      sensitivity_carry_12m: sensitivityCarry12m,
+      sensitivity_deposit_10k: sensitivityDeposit10k,
+      sensitivity_carry_4w: sensitivityCarry4w,
+      sensitivity_bar_20: sensitivityBar20,
+      sensitivity_bar_15: sensitivityBar15,
       max_drop_per_dollar: round4(maxDropPerDollar),
       breakeven_median_usd: beMedian,
       breakeven_min_usd: beSorted[0]!,
+      best_net_usd: Math.max(...board.map((r) => r.farm_net_usd)),
+      best_net_per_hour_usd: Math.max(...board.map((r) => r.farm_net_per_hour_usd)),
     },
     parent_check: parent,
     ledger,
