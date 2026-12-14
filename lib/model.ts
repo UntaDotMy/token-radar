@@ -1,4 +1,4 @@
-// Token Radar's value model, radar-21: one sealed snapshot in, one ranked board out.
+// Token Radar's value model, radar-22: one sealed snapshot in, one ranked board out.
 //
 // The board ranks pre-token protocols by EXPECTED launch value, not by raw size:
 //   expected = launch value x lifetime token odds
@@ -245,7 +245,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named by the dashboard. */
-export const MODEL_VERSION = 'radar-21';
+export const MODEL_VERSION = 'radar-24';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries. */
 export const EARLY_ROWS = 160;
@@ -422,7 +422,7 @@ export interface CurveTest {
 export interface CurveValidation {
   slug_split: CurveTest;
   walk_forward: CurveTest;
-  walk_forward_multi: { mean: number; cutoffs: { cutoff: string; n_train: number; n_test: number; curve_miss: number; starter_miss: number }[] };
+  walk_forward_multi: { mean: number; median: number; cutoffs: { cutoff: string; n_train: number; n_test: number; curve_miss: number; starter_miss: number }[] };
   loo: CurveTest;
   placebo_miss: number;
   placebo_category_miss: number;
@@ -532,6 +532,8 @@ export interface RadarData {
     pills: { text: string; pass: boolean }[];
     /** One line stating the farm verdict counts and the best plan's net, computed here from the same board the model page counts, so the cover shows the farm story at first glance. */
     farm_line: string;
+    /** Radar-24 decision audit: selectivity and downside stress of the FARM calls, computed from the same scored rows. */
+    audit_line: string;
   };
   oos_points: OosPoint[];
   giants: string[];
@@ -866,6 +868,7 @@ export function validateCurve(snapshot: Snapshot): CurveValidation {
   }
   const walkForwardMulti = {
     mean: multiCutoffs.reduce((s, t) => s + t.curve_miss, 0) / multiCutoffs.length,
+    median: median(multiCutoffs.map((t) => t.curve_miss)),
     cutoffs: multiCutoffs,
   };
   const looErrs: number[] = [];
@@ -2388,6 +2391,10 @@ export function farmEconomics(
   cost: number;
   hours: number;
   net: number;
+  /** The unrounded net, so the NEVER FARM count can count rows that lose
+   * cents: a row with an exact net of -$0.30 rounds to $0 on the board but
+   * still ends behind, and the strip must count it. */
+  netRaw: number;
   drop: number;
   tbill: number;
   yieldUsd: number;
@@ -2406,7 +2413,7 @@ export function farmEconomics(
   const evPerHour = expected / n.hours;
   const verdict = n.net > 0 && n.net / n.hours >= model.farm_hourly_bar_usd ? 'FARM' : n.net > 0 ? 'MARGINAL' : 'WAIT';
   const breakevenFdv = Math.max(1, Math.round(((n.gas + n.tbill - n.yld + n.hours * model.farm_hourly_bar_usd) * Math.max(1, p.tvl_usd)) / Math.max(1e-9, odds * model.farm_drop_share * deposit)));
-  return { verdict, cost, hours: n.hours, net: Math.round(n.net), drop: Math.round(n.drop), tbill: Math.round(n.tbill * 100) / 100, yieldUsd: Math.round(n.yld * 100) / 100, breakevenFdv, netPerHour: Math.round(n.net / n.hours), gas: n.gas, gasChain: gasInfo.chain, evPerHour: Math.round(evPerHour), evPerCost: Math.round(evPerCost) };
+  return { verdict, cost, hours: n.hours, net: Math.round(n.net), netRaw: n.net, drop: Math.round(n.drop), tbill: Math.round(n.tbill * 100) / 100, yieldUsd: Math.round(n.yld * 100) / 100, breakevenFdv, netPerHour: Math.round(n.net / n.hours), gas: n.gas, gasChain: gasInfo.chain, evPerHour: Math.round(evPerHour), evPerCost: Math.round(evPerCost) };
 }
 
 /** The same verdict under a 0.02%-of-TVL deposit, clamped $100–$10,000: the sensitivity the model page reports next to the shipped scenario. */
@@ -2899,11 +2906,12 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const totalImplied = board.reduce((s, r) => s + r.implied_value_usd, 0);
   const beSorted = board.map((r) => r.breakeven_fdv_usd).sort((a, b) => a - b);
   const beMedian = beSorted[Math.floor(beSorted.length / 2)]!;
+  const skillOf = (t: { brier: number; base_brier: number }): string => (1 - t.brier / t.base_brier).toFixed(2);
   const cover = {
     kpis: [
       { big: '×' + curveValidation.slug_split.curve_miss.toFixed(2), label: 'Size curve blind miss', sub: 'starter ×' + curveValidation.slug_split.starter_miss.toFixed(2) + ' · walk-forward ×' + curveValidation.walk_forward.curve_miss.toFixed(2) },
       { big: oddsValidation.slug_split.auc.toFixed(3), label: 'Odds AUC, slug split', sub: '4-fold CV ' + oddsValidation.cv4.auc.toFixed(3) + ' · random ' + oddsValidation.random_holdout.auc.toFixed(3) + ' · walk-forward ' + oddsValidation.walk_forward_std.auc.toFixed(3) + ' / ' + oddsValidation.walk_forward.auc.toFixed(3) },
-      { big: oddsValidation.slug_split.brier.toFixed(3), label: 'Odds Brier', sub: 'base ' + oddsValidation.slug_split.base_brier.toFixed(3) + ' · walk-forward ' + oddsValidation.walk_forward_std.brier.toFixed(3) + ' / ' + oddsValidation.walk_forward.brier.toFixed(3) },
+      { big: oddsValidation.slug_split.brier.toFixed(3), label: 'Odds Brier', sub: 'base ' + oddsValidation.slug_split.base_brier.toFixed(3) + ' · walk-forward ' + oddsValidation.walk_forward_std.brier.toFixed(3) + ' / ' + oddsValidation.walk_forward.brier.toFixed(3) + ' · skill ' + skillOf(oddsValidation.slug_split) + ' slug · ' + skillOf(oddsValidation.cv4) + ' CV · ' + skillOf(oddsValidation.walk_forward_std) + ' WF pre-2025 · ' + skillOf(oddsValidation.random_holdout) + ' random' },
       { big: '$' + (totalImplied / 1e6).toFixed(1) + 'M', label: 'Total implied value', sub: board.length + ' rows · top $' + (board[0]!.implied_value_usd / 1e6).toFixed(1) + 'M' },
       { big: Math.round(conformal.coverage80 * 100) + '%', label: 'Conformal 80% coverage', sub: conformal.n_test + ' held-out rows · 50% range ' + Math.round(conformal.coverage50 * 100) + '%' },
       { big: '$' + Math.round(beMedian / 1e6) + 'M', label: 'Median breakeven FDV', sub: 'min $' + Math.round(beSorted[0]! / 1e6) + 'M · every row carries one' },
@@ -2922,7 +2930,24 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     farm_line: (() => {
       const best = board.reduce((a, b) => (b.farm_net_usd > a.farm_net_usd ? b : a));
       const over = best.farm_net_per_hour_usd >= model.farm_hourly_bar_usd ? 'above' : 'below';
-      return 'Farm: ' + counts.farm + ' FARM · ' + counts.marginal + ' MARGINAL · ' + counts.wait + ' WAIT — best plan (' + best.slug + ') nets ' + (best.farm_net_usd >= 0 ? '+' : '') + '$' + best.farm_net_usd + ' at $' + best.farm_net_per_hour_usd + '/h, ' + over + ' the $' + model.farm_hourly_bar_usd + '/h FARM bar.';
+      const worst = [...board].sort((a, b) => a.farm_net_per_hour_usd - b.farm_net_per_hour_usd || a.farm_net_usd - b.farm_net_usd).slice(0, 5);
+      // Behind counts the exact net, not the rounded one the board prints:
+      // five rows lose cents (exact net between -$0.50 and $0) and round to
+      // $0, but they still end behind. Recomputed from `scored`, which is
+      // the same call the board map makes per row.
+      const behind = scored.filter((s) => farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model).netRaw < 0).length;
+      return 'Farm: ' + counts.farm + ' FARM · ' + counts.marginal + ' MARGINAL · ' + counts.wait + ' WAIT — best plan (' + best.slug + ') nets ' + (best.farm_net_usd >= 0 ? '+' : '') + '$' + best.farm_net_usd + ' at $' + best.farm_net_per_hour_usd + '/h, ' + over + ' the $' + model.farm_hourly_bar_usd + '/h FARM bar. Never farm (' + behind + ' behind after carry): ' + worst.map((r) => r.slug + ' −$' + Math.abs(r.farm_net_per_hour_usd) + '/h').join(' · ') + '.';
+    })(),
+    audit_line: (() => {
+      const farmRows = scored.filter((s) => farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model).verdict === 'FARM');
+      const share4 = farmRows.filter((s) => farmVerdictAtShare(s.p, s.launch, s.odds, s.age, 0.04, model) === 'FARM').length;
+      const stressed = farmRows.map((s) => farmEconomics(s.p, s.expected / 2.63, s.launch / 2.63, s.odds, s.age, model));
+      const stayFarm = stressed.filter((e) => e.verdict === 'FARM').length;
+      const stayPositive = stressed.filter((e) => e.netRaw > 0).length;
+      const margins = farmRows.map((s) => { const e = farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model); return e.netRaw / (model.farm_hourly_bar_usd * e.hours); }).sort((a, b) => a - b);
+      const medMargin = margins[Math.floor(margins.length / 2)]!;
+      const pct = (n: number) => (100 * n / board.length).toFixed(1) + '%';
+      return 'Decision audit: ' + board.length + ' screened, only ' + counts.farm + ' FARM (' + pct(counts.farm) + '), ' + counts.marginal + ' MARGINAL, ' + counts.wait + ' WAIT. Downside stress, same thresholds: at the documented low 4% depositor share ' + share4 + '/' + counts.farm + ' FARM calls survive; at launch value / 2.63 (the walk-forward median miss, a sensitivity scenario, not a confidence interval) ' + stayFarm + '/' + counts.farm + ' keep FARM and ' + stayPositive + '/' + counts.farm + ' stay net-positive. Median FARM margin is ' + medMargin.toFixed(2) + 'x the $' + model.farm_hourly_bar_usd + '/h bar: FARM is a thin-margin conditional call, not a guaranteed return, and AUC measures discrimination, not calibration.';
     })(),
   };
   // The giants, as computed above: marked in the curve plot and named on
