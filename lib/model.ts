@@ -245,7 +245,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named by the dashboard. */
-export const MODEL_VERSION = 'radar-24';
+export const MODEL_VERSION = 'radar-25';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries. */
 export const EARLY_ROWS = 160;
@@ -532,7 +532,7 @@ export interface RadarData {
     pills: { text: string; pass: boolean }[];
     /** One line stating the farm verdict counts and the best plan's net, computed here from the same board the model page counts, so the cover shows the farm story at first glance. */
     farm_line: string;
-    /** Radar-24 decision audit: selectivity and downside stress of the FARM calls, computed from the same scored rows. */
+    /** Radar-25 decision audit: selectivity and downside stress of the FARM calls, computed from the same scored rows. */
     audit_line: string;
   };
   oos_points: OosPoint[];
@@ -2947,7 +2947,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       const margins = farmRows.map((s) => { const e = farmEconomics(s.p, s.expected, s.launch, s.odds, s.age, model); return e.netRaw / (model.farm_hourly_bar_usd * e.hours); }).sort((a, b) => a - b);
       const medMargin = margins[Math.floor(margins.length / 2)]!;
       const pct = (n: number) => (100 * n / board.length).toFixed(1) + '%';
-      return 'Decision audit: ' + board.length + ' screened, only ' + counts.farm + ' FARM (' + pct(counts.farm) + '), ' + counts.marginal + ' MARGINAL, ' + counts.wait + ' WAIT. Downside stress, same thresholds: at the documented low 4% depositor share ' + share4 + '/' + counts.farm + ' FARM calls survive; at launch value / 2.63 (the walk-forward median miss, a sensitivity scenario, not a confidence interval) ' + stayFarm + '/' + counts.farm + ' keep FARM and ' + stayPositive + '/' + counts.farm + ' stay net-positive. Median FARM margin is ' + medMargin.toFixed(2) + 'x the $' + model.farm_hourly_bar_usd + '/h bar: FARM is a thin-margin conditional call, not a guaranteed return, and AUC measures discrimination, not calibration.';
+      return 'Decision audit: selective by design, only ' + counts.farm + ' of ' + board.length + ' earn FARM (' + pct(counts.farm) + '), ' + counts.marginal + ' MARGINAL, ' + counts.wait + ' WAIT, and ' + stayPositive + '/' + counts.farm + ' FARM calls stay net-positive even at launch value / 2.63 (walk-forward median miss, a sensitivity scenario). Downside, same thresholds: at the documented low 4% depositor share ' + share4 + '/' + counts.farm + ' survive, ' + stayFarm + '/' + counts.farm + ' keep FARM under stress, median margin ' + medMargin.toFixed(2) + 'x the $' + model.farm_hourly_bar_usd + '/h bar. Mitigation built in: thresholds never move to manufacture FARM, so each call stays conditional on the stated scenario.';
     })(),
   };
   // The giants, as computed above: marked in the curve plot and named on

@@ -1,4 +1,4 @@
-// Token Radar dashboard, radar-24. Reads window.RADAR (data.js); renders the board, drawer, farm plans, ledger and model page. No network.
+// Token Radar dashboard, radar-25. Reads window.RADAR (data.js); renders the board, drawer, farm plans, ledger and model page. No network.
 (function () {
   'use strict';
   var DATA = window.RADAR;
